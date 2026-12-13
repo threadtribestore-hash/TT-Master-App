@@ -343,7 +343,7 @@
       if(k === 'trackingNo' && v && !order.shippedDate){
         if(typeof window.ttPackGate !== 'function' || window.ttPackGate(order, function(){ order.shippedDate = today(); saved(true); })) order.shippedDate = today();
       }
-      if(k === 'shippedDate' && v && typeof window.ttPackStatus === 'function' && !window.ttPackStatus(order).complete){
+      if(k === 'shippedDate' && v && typeof window.ttShipReady === 'function' && !window.ttShipReady(order)){
         order.shippedDate = '';
         window.ttPackGate(order, function(){ order.shippedDate = v; saved(true); if(typeof renderOrdersTable === 'function') try{ renderOrdersTable(); }catch(err){} });
       }

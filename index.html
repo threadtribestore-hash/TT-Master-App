@@ -3784,7 +3784,7 @@ function cloneOrder(orderId){
   copy.courier = '';
   copy.trackingNo = '';
   copy.trackingUrl = '';
-  ['extraShipments', 'shipturtleId', 'shipturtleTracking', 'shipturtleFin', 'payReminders', 'payRepFlaggedAt', 'autoDoneBy', 'packCheck'].forEach(function(k){ delete copy[k]; });
+  ['extraShipments', 'shipturtleId', 'shipturtleTracking', 'shipturtleFin', 'payReminders', 'payRepFlaggedAt', 'autoDoneBy', 'packCheck', 'noTracking'].forEach(function(k){ delete copy[k]; });
   // A clone is a brand-new job, not a re-completion of the original — it should price
   // itself live like any other open order, not inherit the original's frozen numbers.
   copy.costSnapshot = null;
@@ -18016,8 +18016,8 @@ setInterval(renderDeliveryReminderBanner, 30 * 60 * 1000);
 <script src="daily-tasks.js?v=2"></script>
 <script src="automations.js?v=8"></script>
 <script src="app-shell.js?v=3"></script>
-<script src="pack-check.js?v=1"></script>
-<script src="ui-polish.js?v=16"></script>
+<script src="pack-check.js?v=2"></script>
+<script src="ui-polish.js?v=17"></script>
 <script src="upsell.js?v=2"></script>
 <script src="order-insights.js?v=1"></script>
 <script src="marketing-admin.js?v=7"></script>
