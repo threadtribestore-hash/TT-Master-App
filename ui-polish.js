@@ -327,6 +327,7 @@
         '<label>Dispatched on<input type="date" class="om-sf" data-k="shippedDate" value="' + esc(order.shippedDate || '') + '"></label></div>' +
         parcel(order.courier, order.trackingNo, 0) + extra.map(function(x, i){ return parcel(x.courier, x.trackingNo, i + 1); }).join('') +
         '<div class="om-ship-a"><button type="button" class="om-chip" data-ship="add">+ Add parcel</button>' +
+          (typeof window.ttPackStatus === 'function' ? (function(){ const ps = window.ttPackStatus(order); return '<button type="button" class="om-chip" data-ship="pack">' + (ps.complete ? '✓ Packing checked' : 'Packing check ' + ps.done + '/' + ps.total) + '</button>'; })() : '') +
           (!order.shippedDate ? '<button type="button" class="om-chip" data-ship="sent">Mark dispatched today</button>' : '') +
           (order.trackingNo ? '<button type="button" class="om-chip" data-ship="wa">Send tracking on WhatsApp</button>' : '') + '</div>' +
         stLine(order) +
@@ -339,7 +340,13 @@
       if(k.indexOf(':') !== -1){ const parts = k.split(':'), sh = (order.extraShipments || [])[+parts[0]]; if(sh) sh[parts[1]] = v; }
       else order[k] = v;
       // A tracking number on parcel 1 with no dispatch date means it has left today.
-      if(k === 'trackingNo' && v && !order.shippedDate){ order.shippedDate = today(); }
+      if(k === 'trackingNo' && v && !order.shippedDate){
+        if(typeof window.ttPackGate !== 'function' || window.ttPackGate(order, function(){ order.shippedDate = today(); saved(true); })) order.shippedDate = today();
+      }
+      if(k === 'shippedDate' && v && typeof window.ttPackStatus === 'function' && !window.ttPackStatus(order).complete){
+        order.shippedDate = '';
+        window.ttPackGate(order, function(){ order.shippedDate = v; saved(true); if(typeof renderOrdersTable === 'function') try{ renderOrdersTable(); }catch(err){} });
+      }
       saved(k === 'shippedDate' || k === 'trackingNo');
       if(k === 'shippedDate' && typeof renderOrdersTable === 'function') try{ renderOrdersTable(); }catch(err){}
     });
@@ -349,7 +356,11 @@
       const b = e.target.closest('[data-ship]'); if(!b) return;
       const a = b.getAttribute('data-ship');
       if(a === 'add'){ if(!Array.isArray(order.extraShipments)) order.extraShipments = []; order.extraShipments.push({ courier: order.courier || '', trackingNo: '', date: order.shippedDate || today() }); saved(true); }
-      else if(a === 'sent'){ order.shippedDate = today(); saved(true); }
+      else if(a === 'sent'){
+        if(typeof window.ttPackGate === 'function' && !window.ttPackGate(order, function(){ order.shippedDate = today(); saved(true); })) return;
+        order.shippedDate = today(); saved(true);
+      }
+      else if(a === 'pack'){ if(typeof window.ttOpenPackCheck === 'function') window.ttOpenPackCheck(order.id); }
       else if(a === 'wa'){
         const biz = (state.business && state.business.name) || 'Thread Tribe', list = typeof orderShipments === 'function' ? orderShipments(order).filter(function(x){ return x.trackingNo; }) : [];
         const cl = (state.clients || []).find(function(c){ return c.id === order.clientId; }), hiName = (cl && cl.contact) ? String(cl.contact).split(' ')[0] : (order.clientName || 'there');

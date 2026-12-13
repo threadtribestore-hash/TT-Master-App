@@ -3784,7 +3784,7 @@ function cloneOrder(orderId){
   copy.courier = '';
   copy.trackingNo = '';
   copy.trackingUrl = '';
-  ['extraShipments', 'shipturtleId', 'shipturtleTracking', 'shipturtleFin', 'payReminders', 'payRepFlaggedAt', 'autoDoneBy'].forEach(function(k){ delete copy[k]; });
+  ['extraShipments', 'shipturtleId', 'shipturtleTracking', 'shipturtleFin', 'payReminders', 'payRepFlaggedAt', 'autoDoneBy', 'packCheck'].forEach(function(k){ delete copy[k]; });
   // A clone is a brand-new job, not a re-completion of the original — it should price
   // itself live like any other open order, not inherit the original's frozen numbers.
   copy.costSnapshot = null;
@@ -4056,6 +4056,8 @@ function cycleStatus(orderId){
   if(order.status === 'returned'){ setOrderStatusDirect(orderId, order.statusBeforeReturn || 'delivered'); return; }
   const idx = STATUS_SEQUENCE.indexOf(order.status);
   const next = STATUS_SEQUENCE[(idx + 1) % STATUS_SEQUENCE.length];
+  if(next === 'delivered' && !order.shippedDate && typeof window.ttPackGate === 'function' &&
+     !window.ttPackGate(order, function(){ cycleStatus(orderId); })) return;
   const wasComplete = isOrderComplete(order.status);
   const willBeComplete = isOrderComplete(next);
 
@@ -6011,6 +6013,9 @@ function renderOrdersBoard(visible){
 function setOrderStatusDirect(orderId, newStatus){
   const order = state.orders.find(function(o){ return o.id === orderId; });
   if(!order) return;
+  // Packing check: nothing ships (or jumps straight to Delivered) until every invoice item is ticked.
+  if((newStatus === 'shipped' || newStatus === 'delivered') && !order.shippedDate && order.status !== 'delivered' &&
+     typeof window.ttPackGate === 'function' && !window.ttPackGate(order, function(){ setOrderStatusDirect(orderId, newStatus); })) return;
   // Shipped = Production Done plus a dispatch date. Dropping on Shipped sets the date
   // (finishing the order first if needed); dropping a shipped order back on Production
   // Done clears it.
@@ -17997,7 +18002,7 @@ setInterval(renderBackupReminder, 30 * 60 * 1000);
 setInterval(renderPaymentReminderBanner, 30 * 60 * 1000);
 setInterval(renderDeliveryReminderBanner, 30 * 60 * 1000);
 </script>
-<script src="buyers-admin.js?v=30"></script>
+<script src="buyers-admin.js?v=31"></script>
 <script src="partner-planning.js?v=4"></script>
 <script src="team-access.js?v=3"></script>
 <script src="team-flow.js?v=3"></script>
@@ -18011,7 +18016,8 @@ setInterval(renderDeliveryReminderBanner, 30 * 60 * 1000);
 <script src="daily-tasks.js?v=2"></script>
 <script src="automations.js?v=8"></script>
 <script src="app-shell.js?v=3"></script>
-<script src="ui-polish.js?v=15"></script>
+<script src="pack-check.js?v=1"></script>
+<script src="ui-polish.js?v=16"></script>
 <script src="upsell.js?v=2"></script>
 <script src="order-insights.js?v=1"></script>
 <script src="marketing-admin.js?v=7"></script>

@@ -703,9 +703,13 @@
     else if(act === 'dispatch'){
       const o = orderById(id); if(!o) return;
       if(o.status !== 'production_done' && !confirm(o.displayId + ' isn’t marked Production Done yet. Mark it dispatched anyway?')) return;
-      o.shippedDate = isoLocal();
-      if(o.status !== 'production_done') setOrderStatusDirect(o.id, 'production_done');
-      scheduleSave(); render(); showToast(o.displayId + ' marked dispatched' + (o.trackingNo ? '' : ' — add the tracking number too'));
+      const dispatch = function(){
+        o.shippedDate = isoLocal();
+        if(o.status !== 'production_done') setOrderStatusDirect(o.id, 'production_done');
+        scheduleSave(); render(); showToast(o.displayId + ' marked dispatched' + (o.trackingNo ? '' : ' — add the tracking number too'));
+      };
+      if(!o.shippedDate && typeof window.ttPackGate === 'function' && !window.ttPackGate(o, dispatch)) return;
+      dispatch();
     }
     else if(act === 'track') checkTracking(id);
     else if(act === 'ship-add' || act === 'ship-del'){
