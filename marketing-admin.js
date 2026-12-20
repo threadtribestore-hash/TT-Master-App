@@ -139,7 +139,7 @@
   function newAccounts(a, b){
     const first = {};
     state.orders.filter(counts).forEach(function(o){
-      if(!o.clientId) return;
+      if(!o.clientId || (typeof orderChannel === 'function' && orderChannel(o) === 'd2c')) return;
       const d = orderDay(o); if(!d) return;
       if(!first[o.clientId] || d < orderDay(first[o.clientId])) first[o.clientId] = o;
     });

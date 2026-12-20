@@ -133,7 +133,7 @@
       if(inMonth(d, k)){
         s.rev += t.orderValue; s.gp += t.profit; s.n++; s.hours += orderHours(o);
         s.revByDay[d] = (s.revByDay[d] || 0) + t.orderValue;
-        if(o.clientId) s.b2bRev += t.orderValue;
+        if(o.clientId && (typeof orderChannel !== 'function' || orderChannel(o) === 'b2b')) s.b2bRev += t.orderValue;
       }
       const shipD = o.deliveryDate || o.shippedDate || '';
       if((o.status === 'delivered' || o.status === 'shipped') && inMonth(shipD, k)) s.piecesShipped += t.totalQty || 0;

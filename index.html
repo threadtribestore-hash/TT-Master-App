@@ -3842,6 +3842,57 @@ function linkOrderToClient(orderId, clientId){
   renderOrders(); recalcQueue(); scheduleSave();
 }
 
+// Auto-adds the client typed on an order to the Clients tab, so nobody has to re-enter
+// them there. Runs when the order popup closes (or moves to another order), never while
+// typing, since linking turns the name/phone/address fields read-only.
+//  - Same phone as a saved client, or same name with no clashing phone/address: links to it,
+//    filling in any phone/address that client was missing.
+//  - A saved client with the same phone but a different address: left unlinked (could be
+//    a gift or a second delivery address), the "link it?" hint still offers it.
+//  - Otherwise: creates a new client, typed D2C so Revenue Mix still counts it as D2C.
+function autoAddOrderClient(orderId){
+  const order = (state.orders || []).find(function(o){ return o.id === orderId; });
+  if(!order || order.clientId) return null;
+  const name = (order.clientName || '').trim();
+  if(!name) return null;
+  if(!state.clients) state.clients = [];
+  const digits = function(v){ const d = String(v || '').replace(/\D/g, ''); return d.length >= 10 ? d.slice(-10) : ''; };
+  const norm = function(v){ return String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); };
+  const phone = (order.clientPhone || '').trim(), phoneKey = digits(phone);
+  const addr = (order.clientAddress || '').trim();
+  function clashes(c){
+    const cp = digits(c.phone);
+    if(phoneKey && cp && cp !== phoneKey) return true;
+    const ca = clientAddressText(c);
+    return !!(addr && ca && norm(addr) !== norm(ca) && norm(addr) !== norm(c.address));
+  }
+  function useExisting(c){
+    if(clashes(c)) return null;
+    if(!(c.phone || '').trim() && phone) c.phone = phone;
+    if(!(c.address || '').trim() && !(c.city || '').trim() && addr) c.address = addr;
+    if(!(c.gstin || '').trim() && (order.clientGstin || '').trim()) c.gstin = order.clientGstin.trim();
+    linkOrderToClient(order.id, c.id);
+    if(typeof renderClients === 'function') renderClients();
+    return c;
+  }
+  const byPhone = phoneKey ? state.clients.find(function(c){ return digits(c.phone) === phoneKey; }) : null;
+  if(byPhone) return useExisting(byPhone);
+  const sameName = state.clients.filter(function(c){ return (c.name || '').trim().toLowerCase() === name.toLowerCase(); });
+  for(let i = 0; i < sameName.length; i++){ if(!clashes(sameName[i])) return useExisting(sameName[i]); }
+  const client = {
+    id: newId(), name: name, type: 'D2C', city: '', address: addr, contact: '',
+    phone: phone, email: '', instagram: '', gstin: (order.clientGstin || '').trim(),
+    firstOrderDate: order.orderedDate || '', totalOrders: 0, revenue: 0,
+    notes: 'Added automatically from order ' + (order.displayId || '') + '.'
+  };
+  tidyClientCity(client);
+  state.clients.push(client);
+  linkOrderToClient(order.id, client.id);
+  if(typeof renderClients === 'function') renderClients();
+  if(typeof showToast === 'function') showToast(name + ' added to Clients');
+  return client;
+}
+
 // Detaches an order from its linked client — the last-synced name/phone stay behind
 // as plain, independently editable text.
 function unlinkOrderClient(orderId){
@@ -5849,7 +5900,11 @@ function openOrderDetailModal(orderId, index){
   if(!order) return;
   const overlay = document.getElementById('orderDetailModalOverlay');
   const body = document.getElementById('orderDetailModalBody');
+  // Moving to another order (the up/down arrows) counts as leaving this one.
+  const prevCard = overlay.classList.contains('hidden') ? null : body.firstElementChild;
+  const prevId = prevCard && prevCard.id ? prevCard.id.replace(/^card-/, '') : '';
   body.innerHTML = '';
+  if(prevId && prevId !== orderId) autoAddOrderClient(prevId);
   const card = document.createElement('div');
   card.className = 'order-card';
   card.id = 'card-' + order.id;
@@ -5865,8 +5920,12 @@ function openOrderDetailModal(orderId, index){
 
 function closeOrderDetailModal(){
   const overlay = document.getElementById('orderDetailModalOverlay');
+  const body = document.getElementById('orderDetailModalBody');
+  const card = body.firstElementChild;
+  const orderId = card && card.id ? card.id.replace(/^card-/, '') : '';
   overlay.classList.add('hidden');
-  document.getElementById('orderDetailModalBody').innerHTML = '';
+  body.innerHTML = '';
+  if(orderId) autoAddOrderClient(orderId);
 }
 
 // renderOrders() only ever rebuilds ordersContainer/ordersBoardWrap, never the modal
