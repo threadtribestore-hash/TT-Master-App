@@ -18,7 +18,10 @@
 (function(){
   if(window.TT_STOCK_MODE) return;
 
-  const ACCOUNT = '@threadtribe.india';
+  // Two Instagram accounts share this tab. Records saved before accounts existed belong to India.
+  const ACCOUNTS = [['india', 'India', '@threadtribe.india'], ['daily', 'Daily', '@threadtribe.daily']];
+  const PER_ACCOUNT = ['cadenceMin', 'cadenceMax', 'dismissed'];  // settings each account keeps its own copy of
+  const READY = [['footage', 'Footage'], ['caption', 'Caption'], ['approved', 'Approved']];
   const STAGES = [['idea', 'Idea'], ['script', 'Script'], ['shoot', 'Shoot'], ['edit', 'Edit'], ['review', 'Review'], ['scheduled', 'Scheduled'], ['posted', 'Posted']];
   const PHASES = [['awareness', 'Awareness'], ['engagement', 'Engagement & trust'], ['conversion', 'Conversion']];
   const FORMATS = ['Reel', 'Carousel', 'Static', 'Story'];
@@ -54,7 +57,8 @@
   ];
 
   const X = { docs: [], team: [], loaded: false, loading: false, missing: false, local: false, leads: [] };
-  const V = { view: 'overview', month: null, edit: null, assetQ: '', assetSt: '' };
+  const V = { view: 'overview', month: null, edit: null, assetQ: '', assetSt: '', account: 'india', weekOff: 1 };
+  try{ if(localStorage.getItem('tt_mkt_account') === 'daily') V.account = 'daily'; }catch(e){}
 
   // ---------- helpers ----------
   function esc(s){ return escapeHtml(s == null ? '' : String(s)); }
@@ -72,9 +76,20 @@
   function opts(list, cur){ return list.map(function(o){ const v = Array.isArray(o) ? o[0] : o, t = Array.isArray(o) ? o[1] : o; return '<option value="' + esc(v) + '"' + (String(cur) === String(v) ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join(''); }
   function kind(k){ return X.docs.filter(function(d){ return d.kind === k; }).map(function(d){ return d.data; }); }
   function byId(id){ const d = X.docs.find(function(x){ return x.id === id; }); return d ? d.data : null; }
-  function settings(){ return Object.assign({ cadenceMin: 6, cadenceMax: 8, driveFolder: '', waPhone: (state.business && state.business.phone) || '', dismissed: {} }, byId('settings') || {}); }
-  function campaigns(){ return kind('campaign').sort(function(a, b){ return (b.start || '').localeCompare(a.start || ''); }); }
-  function pieces(){ return kind('piece'); }
+  function accOf(d){ return d && d.account === 'daily' ? 'daily' : 'india'; }
+  function accName(a){ return label(ACCOUNTS, a); }
+  function handle(a){ return ACCOUNTS.find(function(x){ return x[0] === a; })[2]; }
+  function mine(list, a){ a = a || V.account; return list.filter(function(d){ return accOf(d) === a; }); }
+  // The India values sit at the top level (where they always were); Daily keeps its own under .daily.
+  function settings(a){
+    const raw = byId('settings') || {}, s = Object.assign({ cadenceMin: 6, cadenceMax: 8, driveFolder: '', waPhone: (state.business && state.business.phone) || '', dismissed: {} }, raw);
+    if((a || V.account) === 'daily') Object.assign(s, { cadenceMin: 3, cadenceMax: 5, dismissed: {} }, raw.daily || {});
+    return s;
+  }
+  function allCampaigns(){ return kind('campaign').sort(function(a, b){ return (b.start || '').localeCompare(a.start || ''); }); }
+  function campaigns(a){ return mine(allCampaigns(), a); }
+  function allPieces(){ return kind('piece'); }
+  function pieces(a){ return mine(allPieces(), a); }
   function campaign(id){ return id ? kind('campaign').find(function(c){ return c.id === id; }) : null; }
   function campColour(c){ return c ? (c.colour || COLOURS[Math.abs(hash(c.id)) % COLOURS.length]) : 'var(--dim)'; }
   function hash(s){ let h = 0; String(s).split('').forEach(function(ch){ h = (h * 31 + ch.charCodeAt(0)) | 0; }); return h; }
@@ -119,13 +134,31 @@
     const r = await cloud.sb.from('mkt_docs').delete().eq('id', id);
     if(r.error) showNoticeModal('Couldn’t delete: ' + r.error.message);
   }
-  async function saveSettings(patch){ const s = Object.assign(settings(), patch, { id: 'settings' }); await save('settings', s); }
+  async function saveSettings(patch){
+    const raw = Object.assign({}, byId('settings') || {}, { id: 'settings' });
+    Object.keys(patch).forEach(function(k){
+      if(V.account === 'daily' && PER_ACCOUNT.indexOf(k) !== -1) raw.daily = Object.assign({}, raw.daily, { [k]: patch[k] });
+      else raw[k] = patch[k];
+    });
+    await save('settings', raw);
+  }
 
   // ---------- measures ----------
   function weekStart(s){ const d = new Date(s + 'T00:00:00'); const k = (d.getDay() + 6) % 7; d.setDate(d.getDate() - k); return iso(d); }
+  // A lead or order belongs to the account of the campaign it names; without one it counts for India.
+  function leadAccount(d){
+    d = d || {};
+    const c = campaign(d.campaignId) || (d.campaign ? allCampaigns().find(function(x){ return x.code === d.campaign || x.name === d.campaign; }) : null);
+    return c ? accOf(c) : accOf(d);
+  }
+  function orderAccount(o){
+    if(o.campaignId) return accOf(campaign(o.campaignId));
+    const l = X.leads.find(function(x){ return (x.data || {}).clientId && x.data.clientId === o.clientId; });
+    return l ? leadAccount(l.data) : 'india';
+  }
   function enquiriesBetween(a, b){
-    const logged = kind('enquiry').filter(function(e){ return e.date >= a && e.date < b; });
-    const leads = X.leads.filter(function(l){ const d = dayOf((l.data || {}).createdAt || l.updated_at); return d >= a && d < b; });
+    const logged = mine(kind('enquiry')).filter(function(e){ return e.date >= a && e.date < b; });
+    const leads = X.leads.filter(function(l){ return leadAccount(l.data) === V.account; }).filter(function(l){ const d = dayOf((l.data || {}).createdAt || l.updated_at); return d >= a && d < b; });
     return { logged: logged, leads: leads, n: logged.length + leads.length };
   }
   function isTrade(c){ return c && !/\bd2c\b|consumer|individual|marketplace/i.test((c.type || '') + ' ' + (c.notes || '')); }  // a marketplace (e.g. Ikiru) sells for us; it isn't a trade buyer
@@ -136,7 +169,8 @@
     return X.leads.some(function(l){ return (l.data || {}).clientId && (l.data || {}).clientId === o.clientId; });
   }
   // A client's first counted order, when it came through Instagram, makes a new trade account.
-  function newAccounts(a, b){
+  function newAccounts(a, b, acc){
+    acc = acc || V.account;
     const first = {};
     state.orders.filter(counts).forEach(function(o){
       if(!o.clientId || (typeof orderChannel === 'function' && orderChannel(o) === 'd2c')) return;
@@ -145,17 +179,18 @@
     });
     return Object.keys(first).map(function(k){ return first[k]; }).filter(function(o){
       const d = orderDay(o), c = (state.clients || []).find(function(x){ return x.id === o.clientId; });
-      return d >= a && d < b && isTrade(c) && fromInstagram(o);
+      return d >= a && d < b && isTrade(c) && fromInstagram(o) && orderAccount(o) === acc;
     });
   }
-  function metrics(){ return kind('metric'); }
+  function allMetrics(){ return kind('metric'); }
+  function metrics(a){ return mine(allMetrics(), a); }
   function rate(list, num){ const reach = list.reduce(function(s, m){ return s + (m.reach || 0); }, 0); return reach ? list.reduce(function(s, m){ return s + (m[num] || 0); }, 0) / reach : null; }
-  function health(){
-    const t = today(), ms = metrics();
+  function health(acc){
+    const t = today(), ms = metrics(acc);
     const recent = ms.filter(function(m){ return dayOf(m.publishedAt) > addDays(t, -7); });
     const base = ms.filter(function(m){ const d = dayOf(m.publishedAt); return d <= addDays(t, -7) && d > addDays(t, -37); });
-    const s = settings();
-    const postsWeek = pieces().filter(function(p){ return p.stage === 'posted' && dayOf(p.postAt) > addDays(t, -7) && dayOf(p.postAt) <= t; }).length || recent.length;
+    const s = settings(acc);
+    const postsWeek = pieces(acc).filter(function(p){ return p.stage === 'posted' && dayOf(p.postAt) > addDays(t, -7) && dayOf(p.postAt) <= t; }).length || recent.length;
     function row(name, cur, was, fmtFn, note){
       let st = 'none';
       if(cur != null && was != null && was > 0) st = cur >= was ? 'good' : cur >= was * 0.85 ? 'watch' : 'bad';
@@ -175,14 +210,14 @@
     };
   }
   function scorecard(c){
-    const ps = pieces().filter(function(p){ return p.campaignId === c.id; });
+    const ps = allPieces().filter(function(p){ return p.campaignId === c.id; });
     const posted = ps.filter(function(p){ return p.stage === 'posted'; });
-    const ms = metrics().filter(function(m){ return m.pieceId && ps.some(function(p){ return p.id === m.pieceId; }); });
+    const ms = allMetrics().filter(function(m){ return m.pieceId && ps.some(function(p){ return p.id === m.pieceId; }); });
     const enq = kind('enquiry').filter(function(e){ return e.campaignId === c.id; }).length +
       X.leads.filter(function(l){ const d = l.data || {}; return d.campaignId === c.id || (c.code && new RegExp('\\b' + c.code + '\\b', 'i').test((d.notes || '') + ' ' + (d.campaign || ''))); }).length;
     const orders = state.orders.filter(function(o){ return counts(o) && o.campaignId === c.id; });
     const revenue = orders.reduce(function(s, o){ try{ return s + orderTotals(o).orderValue; }catch(e){ return s; } }, 0);
-    const accounts = newAccounts('0000-00-00', '9999-99-99').filter(function(o){ return o.campaignId === c.id; }).length;
+    const accounts = newAccounts('0000-00-00', '9999-99-99', accOf(c)).filter(function(o){ return o.campaignId === c.id; }).length;
     const cost = (+c.budget || 0);
     return { pieces: ps.length, posted: posted.length, reach: ms.reduce(function(s, m){ return s + (m.reach || 0); }, 0), sendsRate: rate(ms, 'shares'),
       enquiries: enq, orders: orders.length, revenue: revenue, accounts: accounts,
@@ -190,20 +225,43 @@
   }
 
   // ---------- gaps, reminders and ideas ----------
+  // Home shows both accounts (Daily once it has posts); the Marketing tab shows the one that is open.
   function needs(){
     if(!X.loaded || X.missing) return [];
-    const out = [], t = today(), s = settings(), ps = pieces();
+    const two = pieces('daily').length > 0;
+    return needsFor('india', two ? 'Instagram India' : 'Instagram').concat(two ? needsFor('daily', 'Instagram Daily') : [], assetNeeds());
+  }
+  function needsFor(acc, who){
+    const out = [], t = today(), s = settings(acc), ps = pieces(acc);
     const next7 = ps.filter(function(p){ const d = dayOf(p.postAt); return d >= t && d < addDays(t, 7) && p.stage !== 'idea'; }).length;
-    if(next7 < s.cadenceMin) out.push({ level: 1, rank: 2, score: s.cadenceMin - next7, text: 'Instagram: ' + next7 + ' post' + (next7 === 1 ? '' : 's') + ' planned for the next 7 days (target ' + s.cadenceMin + '–' + s.cadenceMax + ')', act: 'tab', id: 'marketing', btn: 'Plan' });
+    if(next7 < s.cadenceMin) out.push({ level: 1, rank: 2, score: s.cadenceMin - next7, text: who + ': ' + next7 + ' post' + (next7 === 1 ? '' : 's') + ' planned for the next 7 days (target ' + s.cadenceMin + '–' + s.cadenceMax + ')', act: 'tab', id: 'marketing', btn: 'Plan' });
     const late = ps.filter(function(p){ return p.postAt && dayOf(p.postAt) < t && ['scheduled', 'posted'].indexOf(p.stage) === -1 && p.stage !== 'idea'; });
-    if(late.length) out.push({ level: 1, rank: 2, score: late.length, text: late.length + ' Instagram post' + (late.length === 1 ? ' is' : 's are') + ' past their date and not scheduled', act: 'tab', id: 'marketing', btn: 'Pipeline' });
+    if(late.length) out.push({ level: 1, rank: 2, score: late.length, text: late.length + ' ' + who + ' post' + (late.length === 1 ? ' is' : 's are') + ' past their date and not scheduled', act: 'tab', id: 'marketing', btn: 'Pipeline' });
     const stuck = ps.filter(function(p){ return (p.stage === 'shoot' && p.shootBy && p.shootBy < t) || (p.stage === 'edit' && p.editBy && p.editBy < t); });
-    if(stuck.length) out.push({ level: 2, rank: 1, score: stuck.length, text: stuck.length + ' shoot or edit deadline' + (stuck.length === 1 ? '' : 's') + ' missed', act: 'tab', id: 'marketing', btn: 'Pipeline' });
-    const toApprove = kind('asset').filter(function(a){ return a.status === 'review'; }).length;
-    if(toApprove) out.push({ level: 2, rank: 1, score: toApprove, text: toApprove + ' asset' + (toApprove === 1 ? '' : 's') + ' waiting for approval', act: 'tab', id: 'marketing', btn: 'Assets' });
-    const h = health();
-    if(ps.some(function(p){ return p.stage === 'posted'; }) && (!h.lastImport || h.lastImport < addDays(t, -8))) out.push({ level: 2, rank: 2, score: 1, text: 'Instagram results not imported this week', act: 'tab', id: 'marketing', btn: 'Import' });
+    if(stuck.length) out.push({ level: 2, rank: 1, score: stuck.length, text: (who === 'Instagram' ? '' : who + ': ') + stuck.length + ' shoot or edit deadline' + (stuck.length === 1 ? '' : 's') + ' missed', act: 'tab', id: 'marketing', btn: 'Pipeline' });
+    const h = health(acc);
+    if(ps.some(function(p){ return p.stage === 'posted'; }) && (!h.lastImport || h.lastImport < addDays(t, -8))) out.push({ level: 2, rank: 2, score: 1, text: who + ' results not imported this week', act: 'tab', id: 'marketing', btn: 'Import' });
     return out;
+  }
+  // The asset library is shared by both accounts.
+  function assetNeeds(){
+    const n = kind('asset').filter(function(a){ return a.status === 'review'; }).length;
+    return n ? [{ level: 2, rank: 1, score: n, text: n + ' asset' + (n === 1 ? '' : 's') + ' waiting for approval', act: 'tab', id: 'marketing', btn: 'Assets' }] : [];
+  }
+
+  // ---------- ready to post: footage, caption, approved ----------
+  function ready(p){ return Object.assign({ footage: false, caption: false, approved: false }, p.ready); }
+  function isReady(p){ const r = ready(p); return r.footage && r.caption && r.approved; }
+  // Approval covers the footage and caption as they were, so changing either one clears it.
+  async function tick(p, k){
+    const r = ready(p), on1 = !r[k];
+    if(on1 && k === 'caption' && !String(p.caption || '').trim()){ showToast('Write the caption first'); editPiece(p); return; }
+    if(on1 && k === 'approved' && !(r.footage && r.caption)){ showToast('Tick footage and caption before approving'); return; }
+    r[k] = on1;
+    if(k === 'approved'){ r.approvedBy = on1 ? ((typeof cloud !== 'undefined' && cloud.email) || '') : ''; r.approvedAt = on1 ? new Date().toISOString() : ''; }
+    else if(!on1 && r.approved){ r.approved = false; r.approvedBy = ''; r.approvedAt = ''; showToast('Approval removed: ' + label(READY, k).toLowerCase() + ' is no longer ready'); }
+    if(!await save('piece', Object.assign({}, p, { ready: r }))){ const i = X.docs.findIndex(function(d){ return d.id === p.id; }); if(i !== -1) X.docs[i] = Object.assign({}, X.docs[i], { data: p }); }
+    render();
   }
   function ideas(){
     const t = today(), s = settings(), dis = s.dismissed || {}, ps = pieces(), out = [];
@@ -246,7 +304,7 @@
     for(const st of tpl.steps){
       const day = addDays(c.start, st[0]);
       await save('piece', { title: st[4].replace(/\{p\}/g, c.product || c.name), stage: 'script', campaignId: c.id, format: st[1], voice: st[2], phase: st[3],
-        product: c.product || '', postAt: day + 'T20:00', shootBy: addDays(day, -3), editBy: addDays(day, -1), cta: c.code ? 'WhatsApp link with ' + c.code : '', created: today() });
+        account: accOf(c), product: c.product || '', postAt: day + 'T20:00', shootBy: addDays(day, -3), editBy: addDays(day, -1), cta: c.code ? 'WhatsApp link with ' + c.code : '', created: today() });
       n++;
     }
     return n;
@@ -280,13 +338,18 @@
   }
   // Meta Business Suite > Insights > Content > Export: one row per post.
   async function importResults(text){
-    const rows = parseCSV(text), now = new Date().toISOString(), ps = pieces();
-    let added = 0, matched = 0;
+    const rows = parseCSV(text), now = new Date().toISOString();
+    let added = 0, matched = 0; const by = {}, skipped = {};
     for(const r of rows){
       const link = col(r, ['permalink', 'link']), pid = col(r, ['post id', 'media id', 'id']) || link;
       if(!pid) continue;
+      // The export names the account on each row; trust that over the account that happens to be open.
+      const user = col(r, ['account username']).replace(/^@/, '').toLowerCase();
+      const known = ACCOUNTS.find(function(a){ return a[2] === '@' + user; });
+      if(user && !known){ skipped[user] = (skipped[user] || 0) + 1; continue; }
+      const acc = known ? known[0] : V.account, ps = pieces(acc);
       const when = parseWhen(col(r, ['publish time', 'published', 'date', 'created']));
-      const m = { id: 'm_' + String(pid).replace(/\W/g, '').slice(-40), postId: pid, permalink: link, publishedAt: when, caption: col(r, ['description', 'caption', 'title']).slice(0, 300),
+      const m = { id: 'm_' + String(pid).replace(/\W/g, '').slice(-40), account: acc, postId: pid, permalink: link, publishedAt: when, caption: col(r, ['description', 'caption', 'title']).slice(0, 300),
         type: col(r, ['post type', 'type']), reach: num(col(r, ['reach', 'accounts reached'])), views: num(col(r, ['views', 'plays', 'impressions'])),
         likes: num(col(r, ['likes'])), comments: num(col(r, ['comments'])), shares: num(col(r, ['shares', 'sends'])), saves: num(col(r, ['saves'])),
         follows: num(col(r, ['follows'])), importedAt: now };
@@ -297,9 +360,9 @@
         m.pieceId = piece.id; matched++;
         if(!piece.permalink || piece.stage !== 'posted'){ piece.permalink = link || piece.permalink; piece.stage = 'posted'; await save('piece', piece); }
       }
-      await save('metric', m); added++;
+      await save('metric', m); added++; by[acc] = (by[acc] || 0) + 1;
     }
-    return { added: added, matched: matched };
+    return { added: added, matched: matched, by: by, skipped: skipped };
   }
   // The Notion pipeline export (and an Upbase export with the same columns): Instagram rows only.
   async function importPipeline(text){
@@ -310,7 +373,7 @@
       const title = col(r, ['piece', 'title', 'name', 'task']); if(!title) continue;
       const st = col(r, ['stage', 'status']).toLowerCase();
       const stage = (STAGES.find(function(s){ return st.indexOf(s[0]) === 0 || st === s[1].toLowerCase(); }) || ['idea'])[0];
-      await save('piece', { title: title, stage: stage, format: /carousel/i.test(col(r, ['format'])) ? 'Carousel' : /static|post/i.test(col(r, ['format'])) ? 'Static' : 'Reel',
+      await save('piece', { account: V.account, title: title, stage: stage, format: /carousel/i.test(col(r, ['format'])) ? 'Carousel' : /static|post/i.test(col(r, ['format'])) ? 'Static' : 'Reel',
         voice: /founder/i.test(col(r, ['voice'])) ? 'Founder' : 'Brand', phase: 'awareness', pillar: col(r, ['pillar']), product: /^none$/i.test(col(r, ['product'])) ? '' : col(r, ['product']),
         postAt: parseWhen(col(r, ['ig date', 'instagram date', 'post date', 'date', 'due'])), hook: col(r, ['hook']), shootSetup: col(r, ['shoot setup', 'shoot']),
         notes: [col(r, ['dependency']) ? 'Needs: ' + col(r, ['dependency']) : '', col(r, ['notes', 'description'])].filter(Boolean).join('\n'), created: today() });
@@ -322,11 +385,12 @@
   // ---------- view ----------
   function chip(view, text){ return '<button class="mk-tab' + (V.view === view ? ' on' : '') + '" data-mk-view="' + view + '">' + text + '</button>'; }
   function header(){
-    let h = '<div class="mk-head"><div><div class="mk-title">Marketing</div><div class="mk-sub">Instagram · ' + ACCOUNT + '</div></div>' +
+    let h = '<div class="mk-head"><div><div class="mk-title">Marketing</div><div class="mk-sub">Instagram · ' + handle(V.account) + '</div></div>' +
+      '<div class="mk-acc" role="group" aria-label="Instagram account">' + ACCOUNTS.map(function(a){ return '<button data-mk="account" data-id="' + a[0] + '" aria-pressed="' + (V.account === a[0]) + '"' + (V.account === a[0] ? ' class="on"' : '') + '>' + a[1] + '</button>'; }).join('') + '</div>' +
       '<div class="mk-actions"><button class="mk-btn" data-mk="log-enq">+ Log enquiry</button><button class="mk-btn" data-mk="new-piece">+ Post</button><button class="mk-btn primary" data-mk="new-camp">+ Campaign</button></div></div>';
     if(X.missing) h += '<div class="mk-note warn">Marketing isn’t set up in the cloud yet. Run <b>marketing_setup.sql</b> (in ~/PrintFarm/tt-bridge) in Supabase → SQL Editor, then reopen this tab.</div>';
     else if(X.local) h += '<div class="mk-note">Not signed in to cloud sync: marketing data is kept on this device only and isn’t shared with your team.</div>';
-    return h + '<div class="mk-tabs">' + chip('overview', 'Overview') + chip('calendar', 'Calendar') + chip('pipeline', 'Pipeline') + chip('campaigns', 'Campaigns') + chip('assets', 'Assets') + chip('ideas', 'Ideas') + chip('settings', 'Settings') + '</div>';
+    return h + '<div class="mk-tabs">' + chip('overview', 'Overview') + chip('week', 'Next week') + chip('calendar', 'Calendar') + chip('pipeline', 'Pipeline') + chip('campaigns', 'Campaigns') + chip('assets', 'Assets') + chip('ideas', 'Ideas') + chip('settings', 'Settings') + '</div>';
   }
   function trend(cur, was){ if(was == null) return ''; const d = cur - was; return '<span class="mk-trend ' + (d > 0 ? 'up' : d < 0 ? 'down' : '') + '">' + (d > 0 ? '▲ ' : d < 0 ? '▼ ' : '') + (d === 0 ? 'same as' : Math.abs(d) + (d > 0 ? ' more than' : ' fewer than')) + ' last ' + '</span>'; }
   function overviewHtml(){
@@ -338,14 +402,14 @@
     let out = '<div class="mk-ns">' +
       '<div class="mk-tile hero"><div class="k">North star · this week</div><div class="v">' + eNow.n + '</div><div class="s">trade enquir' + (eNow.n === 1 ? 'y' : 'ies') + ' from Instagram ' + trend(eNow.n, eWas.n) + 'week</div><div class="s2">' + eNow.logged.length + ' logged · ' + eNow.leads.length + ' Sales-app lead' + (eNow.leads.length === 1 ? '' : 's') + '</div></div>' +
       '<div class="mk-tile hero"><div class="k">This month</div><div class="v">' + aNow.length + '</div><div class="s">new trade account' + (aNow.length === 1 ? '' : 's') + ' from Instagram ' + trend(aNow.length, aWas.length) + 'month</div><div class="s2">' + (aNow.length ? esc(aNow.map(function(o){ return o.clientName || o.displayId; }).slice(0, 3).join(', ')) : 'First orders from Instagram-sourced clients') + '</div></div>' +
-    '</div>';
+    '</div>' + (V.account === 'daily' ? '<p class="mk-dim">Sales-app leads and orders count here only when they’re linked to a Daily campaign.</p>' : '');
     out += '<div class="mk-grid"><div class="panel"><div class="panel-title">Instagram health · last 7 days vs the 30 before</div>';
     if(!h.has) out += '<p class="mk-dim">No post results yet. Once a week, export your posts from Meta Business Suite (Insights → Content → Export) and import the file here.</p>';
     out += '<div class="mk-health">' + h.rows.map(function(r){
       return '<div class="mk-h-r"><span class="mk-dot ' + r.st + '"></span><span class="mk-h-n">' + esc(r.name) + '<i>' + esc(r.note) + '</i></span><span class="mk-h-v">' + r.fmt(r.cur) + '</span><span class="mk-h-w">' + (r.name === 'Posts this week' ? 'target ' + s.cadenceMin : 'was ' + r.fmt(r.was)) + '</span></div>';
     }).join('') + '</div><div class="mk-row-a"><label class="mk-btn">Import post results<input type="file" accept=".csv,text/csv" data-mk-file="results" hidden></label>' +
       (h.lastImport ? '<span class="mk-dim">Last import ' + fmt(h.lastImport) + '</span>' : '') + '</div></div>';
-    const nd = needs();
+    const nd = needsFor(V.account, 'Instagram').concat(assetNeeds());
     out += '<div class="panel"><div class="panel-title">Needs attention</div>' + (nd.length ? nd.map(function(n){ return '<div class="mk-need"><span class="mk-dot ' + (n.level <= 1 ? 'bad' : 'watch') + '"></span>' + esc(n.text) + '</div>'; }).join('') : '<p class="mk-dim">Nothing waiting. The next 7 days are planned.</p>');
     const up = pieces().filter(function(p){ const d = dayOf(p.postAt); return d >= t && d < addDays(t, 7); }).sort(function(a, b){ return (a.postAt || '').localeCompare(b.postAt || ''); });
     out += '<div class="panel-title" style="margin-top:16px">Next 7 days</div>' + (up.length ? up.map(pieceRow).join('') : '<p class="mk-dim">Nothing planned.</p>') + '</div></div>';
@@ -355,6 +419,32 @@
     const c = campaign(p.campaignId);
     return '<div class="mk-prow" data-mk="edit-piece" data-id="' + p.id + '"><span class="mk-cdot" style="background:' + campColour(c) + '"></span><b>' + esc(p.title || 'Untitled') + '</b>' +
       '<span class="mk-dim">' + fmt(p.postAt) + ' · ' + esc(p.format || '') + (c ? ' · ' + esc(c.name) : '') + '</span><span class="mk-stage st-' + p.stage + '">' + esc(label(STAGES, p.stage)) + '</span></div>';
+  }
+  function weekHtml(){
+    const s = settings(), t = today(), from = addDays(weekStart(t), 7 * V.weekOff), to = addDays(from, 7);
+    const all = pieces().filter(function(p){ const d = dayOf(p.postAt); return d >= from && d < to; }).sort(function(a, b){ return (a.postAt || '').localeCompare(b.postAt || ''); });
+    const plan = all.filter(function(p){ return p.stage !== 'idea'; }), todo = plan.filter(function(p){ return p.stage !== 'posted'; });
+    const lack = READY.map(function(k){ return [k[1].toLowerCase(), todo.filter(function(p){ return !ready(p)[k[0]]; }).length]; }).filter(function(x){ return x[1]; });
+    const name = V.weekOff === 0 ? 'This week' : V.weekOff === 1 ? 'Next week' : fmt(from);
+    let h = '<div class="mk-cal-head"><button class="mk-btn" data-mk="week" data-d="-1" aria-label="Week before">‹</button><b>' + esc(name) + '</b><button class="mk-btn" data-mk="week" data-d="1" aria-label="Week after">›</button>' +
+      (V.weekOff === 1 ? '' : '<button class="mk-btn" data-mk="week" data-d="0">Next week</button>') + '<span class="mk-dim">' + fmt(from) + ' – ' + fmt(addDays(from, 6)) + '</span></div>';
+    h += '<div class="mk-wsum"><span class="' + (plan.length >= s.cadenceMin ? 'ok' : 'low') + '"><b>' + plan.length + '</b> planned, target ' + s.cadenceMin + '–' + s.cadenceMax + '</span>' +
+      '<span class="' + (todo.length && !lack.length ? 'ok' : '') + '"><b>' + todo.filter(isReady).length + '</b> of ' + todo.length + ' ready to post</span>' +
+      (lack.length ? '<span class="low">Missing: ' + lack.map(function(x){ return x[1] + ' ' + (x[0] === 'approved' ? 'approval' : x[0]) + (x[1] > 1 && x[0] !== 'footage' ? 's' : ''); }).join(', ') + '</span>' : '') + '</div><div class="mk-week">';
+    for(let i = 0; i < 7; i++){
+      const k = addDays(from, i), list = all.filter(function(p){ return dayOf(p.postAt) === k; });
+      h += '<div class="mk-wd' + (k === t ? ' today' : '') + '"><div class="mk-wd-h">' + fmt(k) + '</div>' + list.map(weekCard).join('') +
+        '<button class="mk-add" data-mk="day" data-d="' + k + '" data-stage="script">+ Post</button></div>';
+    }
+    return h + '</div><p class="mk-dim">Ideas (dashed) don’t count as planned. Approve last: changing the footage tick or the caption removes the approval.</p>';
+  }
+  function weekCard(p){
+    const c = campaign(p.campaignId), r = ready(p), time = String(p.postAt || '').slice(11, 16), done = p.stage === 'posted';
+    return '<div class="mk-wc st-' + p.stage + (!done && isReady(p) ? ' ready' : '') + '" style="border-left-color:' + campColour(c) + '"><button class="mk-wt" data-mk="edit-piece" data-id="' + esc(p.id) + '"><b>' + esc(p.title || 'Untitled') + '</b>' +
+      '<span class="mk-dim">' + esc([time, p.format, label(STAGES, p.stage)].filter(Boolean).join(' · ')) + '</span></button>' +
+      (done ? '' : '<div class="mk-ticks">' + READY.map(function(k){ return '<label class="mk-tick"><input type="checkbox" data-mk-tick="' + k[0] + '" data-id="' + esc(p.id) + '"' + (r[k[0]] ? ' checked' : '') + '> ' + k[1] + '</label>'; }).join('') + '</div>' +
+        (r.approved && r.approvedAt ? '<span class="mk-dim">Approved ' + fmt(r.approvedAt) + (r.approvedBy ? ' by ' + esc(r.approvedBy.split('@')[0]) : '') + '</span>' : '') +
+        (p.stage === 'scheduled' && !isReady(p) ? '<span class="mk-bad">Scheduled but not ready</span>' : '')) + '</div>';
   }
   function calendarHtml(){
     const base = V.month || today().slice(0, 7);
@@ -452,7 +542,7 @@
     let h = '<div class="mk-grid"><div class="panel"><div class="panel-title">Basics</div>' +
       '<label>Shared Google Drive folder</label><input data-mk-set="driveFolder" placeholder="https://drive.google.com/drive/folders/…" value="' + esc(s.driveFolder) + '">' +
       '<label>WhatsApp number for campaign links</label><input data-mk-set="waPhone" value="' + esc(s.waPhone) + '">' +
-      '<div class="mk-2"><div><label>Posts a week, at least</label><input type="number" min="0" data-mk-set="cadenceMin" value="' + s.cadenceMin + '"></div><div><label>at most</label><input type="number" min="0" data-mk-set="cadenceMax" value="' + s.cadenceMax + '"></div></div>' +
+      '<div class="mk-2"><div><label>' + accName(V.account) + ': posts a week, at least</label><input type="number" min="0" data-mk-set="cadenceMin" value="' + s.cadenceMin + '"></div><div><label>at most</label><input type="number" min="0" data-mk-set="cadenceMax" value="' + s.cadenceMax + '"></div></div>' +
       '<div class="panel-title" style="margin-top:16px">Import</div>' +
       '<p class="mk-dim">Post results: Meta Business Suite → Insights → Content → Export (CSV). Pipeline: the Notion or Upbase content pipeline export (CSV); only Instagram rows are taken.</p>' +
       '<div class="mk-row-a"><label class="mk-btn">Import post results<input type="file" accept=".csv,text/csv" data-mk-file="results" hidden></label><label class="mk-btn">Import pipeline CSV<input type="file" accept=".csv,text/csv" data-mk-file="pipeline" hidden></label></div></div>';
@@ -469,7 +559,7 @@
   function render(){
     const root = document.getElementById('marketingRoot'); if(!root) return;
     if(!X.loaded){ root.innerHTML = '<p class="mk-dim">Loading…</p>'; load().then(render); return; }
-    const body = V.view === 'calendar' ? calendarHtml() : V.view === 'pipeline' ? pipelineHtml() : V.view === 'campaigns' ? campaignsHtml() :
+    const body = V.view === 'week' ? weekHtml() : V.view === 'calendar' ? calendarHtml() : V.view === 'pipeline' ? pipelineHtml() : V.view === 'campaigns' ? campaignsHtml() :
       V.view === 'assets' ? assetsHtml() : V.view === 'ideas' ? ideasHtml() : V.view === 'settings' ? settingsHtml() : overviewHtml();
     root.innerHTML = header() + body;
   }
@@ -495,15 +585,17 @@
   function sel(name, labelText, list, cur){ return '<label>' + labelText + '<select name="' + name + '">' + opts(list, cur) + '</select></label>'; }
   function area(name, labelText, val, ph){ return '<label>' + labelText + '<textarea name="' + name + '" rows="3"' + (ph ? ' placeholder="' + esc(ph) + '"' : '') + '>' + esc(val || '') + '</textarea></label>'; }
   function productList(){ return [['', '—']].concat((state.productCatalog || []).filter(function(c){ return c.name; }).map(function(c){ return [c.name, c.name]; })); }
-  function campaignList(){ return [['', 'No campaign']].concat(campaigns().map(function(c){ return [c.id, c.name]; })); }
+  function campaignList(a){ return [['', 'No campaign']].concat(campaigns(a).map(function(c){ return [c.id, c.name]; })); }
+  function allCampaignList(){ return [['', 'No campaign']].concat(allCampaigns().map(function(c){ return [c.id, c.name + (accOf(c) === 'daily' ? ' (Daily)' : '')]; })); }
 
   function editPiece(p){
     p = p || { stage: 'idea', format: 'Reel', voice: 'Brand', phase: 'awareness' };
+    const acc = p.id ? accOf(p) : p.account || V.account;
     const assets = kind('asset');
     const html = inp('title', 'Title', p.title) +
       '<div class="mk-2">' + sel('stage', 'Stage', STAGES, p.stage) + inp('postAt', 'Post on', p.postAt ? String(p.postAt).slice(0, 16) : '', 'datetime-local') + '</div>' +
       '<div class="mk-3">' + sel('format', 'Format', FORMATS, p.format) + sel('voice', 'Voice', VOICES, p.voice) + sel('phase', 'Funnel phase', PHASES, p.phase) + '</div>' +
-      '<div class="mk-2">' + sel('campaignId', 'Campaign', campaignList(), p.campaignId || '') + sel('product', 'Product', productList(), p.product || '') + '</div>' +
+      '<div class="mk-2">' + sel('account', 'Account', ACCOUNTS, acc) + sel('campaignId', 'Campaign (' + accName(acc) + ')', campaignList(acc), p.campaignId || '') + '</div>' + sel('product', 'Product', productList(), p.product || '') +
       area('hook', 'Hook (first 2 seconds)', p.hook) + '<div class="mk-2">' + area('shootSetup', 'Shoot setup', p.shootSetup) + area('caption', 'Caption', p.caption) + '</div>' +
       '<div class="mk-2">' + inp('shootBy', 'Shoot by', p.shootBy, 'date') + inp('editBy', 'Edit by', p.editBy, 'date') + '</div>' +
       inp('cta', 'Call to action', p.cta, 'text', 'e.g. WhatsApp link with KARA25, or DM KARA') +
@@ -511,10 +603,21 @@
       inp('permalink', 'Instagram link (once posted)', p.permalink) + area('notes', 'Notes', p.notes);
     openModal(p.id ? 'Edit post' : 'New post', html, async function(f){
       if(!f('title')){ showNoticeModal('Give the post a title.'); return false; }
+      const capWas = String(p.caption || '').trim(), moved = f('account') !== acc;
+      p.account = f('account');
       ['title', 'stage', 'format', 'voice', 'phase', 'campaignId', 'product', 'hook', 'shootSetup', 'caption', 'shootBy', 'editBy', 'cta', 'permalink', 'notes', 'postAt'].forEach(function(k){ p[k] = f(k); });
       if(assets.length) p.assetIds = f('assetIds');
       if(!p.created) p.created = today();
-      await save('piece', p); showToast('Post saved');
+      let note = '';
+      if(moved && p.campaignId){ p.campaignId = ''; note = ', campaign cleared'; }  // campaigns belong to one account
+      const capNow = String(p.caption || '').trim(), r = ready(p);
+      if(capNow !== capWas && (r.approved || (r.caption && !capNow))){
+        if(r.approved) note += '; caption changed, so approve it again';
+        p.ready = Object.assign(r, { caption: r.caption && !!capNow, approved: false, approvedBy: '', approvedAt: '' });
+      }
+      if(!await save('piece', p)) return false;
+      if(moved) for(const m of allMetrics().filter(function(x){ return x.pieceId === p.id; })) await save('metric', Object.assign({}, m, { account: p.account }));
+      showToast('Post saved' + (moved ? ' to ' + accName(p.account) : '') + note);
     }, p.id ? '<button class="mk-btn danger" data-mkm="delete" data-id="' + p.id + '">Delete</button>' : '');
   }
   function editCampaign(c){
@@ -526,10 +629,11 @@
       '<div class="mk-3">' + inp('targetEnquiries', 'Target enquiries', c.targetEnquiries, 'number') + inp('targetOrders', 'Target orders', c.targetOrders, 'number') + inp('budget', 'Budget / cost (₹)', c.budget, 'number') + '</div>' +
       '<div class="mk-3">' + inp('code', 'Campaign code', c.code, 'text', 'e.g. KARA25') + inp('keyword', 'DM keyword', c.keyword, 'text', 'e.g. KARA') + inp('colour', 'Colour', c.colour || COLOURS[campaigns().length % COLOURS.length], 'color') + '</div>' +
       (isNew ? sel('template', 'Start from a template', [['', 'Blank — add posts yourself']].concat(templates().map(function(t){ return [t.id, t.name + ' (' + t.steps.length + ' posts)']; })), 'tpl_launch') : '');
-    openModal(isNew ? 'New campaign' : 'Edit campaign', html, async function(f){
+    openModal((isNew ? 'New campaign' : 'Edit campaign') + ' · ' + accName(isNew ? V.account : accOf(c)), html, async function(f){
       if(!f('name')){ showNoticeModal('Give the campaign a name.'); return false; }
       ['name', 'product', 'phase', 'start', 'end', 'goal', 'targetEnquiries', 'targetOrders', 'budget', 'keyword', 'colour'].forEach(function(k){ c[k] = f(k); });
       c.code = (f('code') || (c.name.replace(/[^a-z0-9]/gi, '').slice(0, 6) + (c.start || '').slice(8, 10))).toUpperCase();
+      if(isNew) c.account = V.account;
       await save('campaign', c);
       const n = isNew && f('template') ? await applyTemplate(c, f('template')) : 0;
       showToast(n ? 'Campaign created with ' + n + ' posts' : 'Campaign saved');
@@ -540,7 +644,7 @@
     const isNew = !a; a = a || { status: 'raw' };
     const html = (isNew ? area('urls', 'Google Drive links, one a line', '', 'https://drive.google.com/file/d/…') : inp('url', 'Google Drive link', a.url)) +
       inp('title', isNew ? 'Title (optional, used for all)' : 'Title', a.title) +
-      '<div class="mk-2">' + sel('product', 'Product', productList(), a.product || '') + sel('campaignId', 'Campaign', campaignList(), a.campaignId || '') + '</div>' +
+      '<div class="mk-2">' + sel('product', 'Product', productList(), a.product || '') + sel('campaignId', 'Campaign', allCampaignList(), a.campaignId || '') + '</div>' +
       '<div class="mk-2">' + sel('type', 'Type', ['Reel', 'Photo', 'Raw footage', 'Carousel', 'Catalogue', 'Brand file'], a.type || 'Photo') + sel('status', 'Status', ASSET_STATUS, a.status) + '</div>' +
       inp('tags', 'Tags, comma separated', (a.tags || []).join(', '), 'text', 'e.g. night shot, warm white, flat lay') +
       '<label class="mk-check"><input type="checkbox" name="rights"' + (a.rights ? ' checked' : '') + '> Has people or client products: permission recorded</label>';
@@ -560,18 +664,18 @@
       (window.TTSales && window.TTSales.createLead ? sel('channel', 'Hand to a salesperson as a lead', [['', 'No, just count it'], ['toys', 'Toys'], ['lighting', 'Lighting'], ['gifting', 'HoReCa & gifting']], '') : '') +
       '<label class="mk-check"><input type="checkbox" name="trade" checked> Trade enquiry (dealer, wholesaler, reseller, corporate)</label>' + area('note', 'Note', '') +
       '<p class="mk-dim">Don’t log ones a rep has already added as a lead with source Instagram; those are counted already.</p>';
-    openModal('Log an Instagram enquiry', html, async function(f){
+    openModal('Log an Instagram enquiry · ' + accName(V.account), html, async function(f){
       if(!f('trade')){ showToast('Only trade enquiries count toward the north star'); }
       const ch = f('channel'), c = campaign(f('campaignId'));
       let leadNote = '';
       if(ch && window.TTSales && window.TTSales.createLead){
         if(!f('name')){ showNoticeModal('Add the business or person to hand it to a salesperson.'); return false; }
-        const r = await window.TTSales.createLead(ch, { business: f('name'), phone: f('phone'), notes: [f('via'), c ? 'Campaign ' + c.name + (c.code ? ' (' + c.code + ')' : '') : '', f('note')].filter(Boolean).join(' \u00b7 '), campaignId: f('campaignId') || '', campaign: c ? c.code || c.name : '' });
+        const r = await window.TTSales.createLead(ch, { business: f('name'), phone: f('phone'), notes: [f('via'), c ? 'Campaign ' + c.name + (c.code ? ' (' + c.code + ')' : '') : '', f('note')].filter(Boolean).join(' \u00b7 '), campaignId: f('campaignId') || '', account: V.account, campaign: c ? c.code || c.name : '' });
         // Leads with source Instagram already count toward the north star, so don't count it twice.
         if(r.ok){ showToast('Lead created' + (r.owner ? ' for ' + r.owner : '') + '; it counts as an Instagram enquiry'); return; }
         leadNote = ' (lead not created: ' + r.why + ')';
       }
-      await save('enquiry', { date: f('date'), via: f('via'), name: f('name'), phone: f('phone'), campaignId: f('campaignId'), trade: f('trade'), note: f('note') });
+      await save('enquiry', { account: c ? accOf(c) : V.account, date: f('date'), via: f('via'), name: f('name'), phone: f('phone'), campaignId: f('campaignId'), trade: f('trade'), note: f('note') });
       showToast('Enquiry logged' + leadNote);
     });
   }
@@ -586,7 +690,9 @@
     if(b.tagName === 'A') e.preventDefault();
     if(a === 'edit-piece'){ e.stopPropagation(); editPiece(byId(id)); }
     else if(a === 'new-piece') editPiece(null);
-    else if(a === 'day'){ editPiece({ stage: 'idea', format: 'Reel', voice: 'Brand', phase: 'awareness', postAt: b.getAttribute('data-d') + 'T20:00' }); }
+    else if(a === 'account'){ if(id === V.account) return; V.account = id === 'daily' ? 'daily' : 'india'; try{ localStorage.setItem('tt_mkt_account', V.account); }catch(err){} render(); }
+    else if(a === 'week'){ const d = +b.getAttribute('data-d'); V.weekOff = d ? V.weekOff + d : 1; render(); }
+    else if(a === 'day'){ editPiece({ stage: b.getAttribute('data-stage') || 'idea', format: 'Reel', voice: 'Brand', phase: 'awareness', postAt: b.getAttribute('data-d') + 'T20:00' }); }
     else if(a === 'new-camp') editCampaign(null);
     else if(a === 'edit-camp') editCampaign(byId(id));
     else if(a === 'new-asset') editAsset(null);
@@ -596,7 +702,7 @@
     else if(a === 'copy'){ const t = b.getAttribute('data-v'); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function(){ showToast('Link copied'); }).catch(function(){ prompt('Copy:', t); }); }
     else if(a === 'idea-add' || a === 'idea-skip'){
       const i = ideas().find(function(x){ return x.id === id; }); if(!i) return;
-      if(a === 'idea-add') await save('piece', { title: i.title, stage: 'idea', product: i.product, format: i.format, voice: 'Brand', phase: i.phase, notes: i.kind + ': ' + i.why, created: today() });
+      if(a === 'idea-add') await save('piece', { account: V.account, title: i.title, stage: 'idea', product: i.product, format: i.format, voice: 'Brand', phase: i.phase, notes: i.kind + ': ' + i.why, created: today() });
       const d = Object.assign({}, settings().dismissed); d[id] = today(); await saveSettings({ dismissed: d });
       showToast(a === 'idea-add' ? 'Added to the pipeline as an idea' : 'Dismissed'); render();
     }
@@ -618,10 +724,13 @@
   document.addEventListener('change', async function(e){
     if(!inTab(e)) return;
     const t = e.target;
+    if(t.hasAttribute('data-mk-tick')){ const p = byId(t.getAttribute('data-id')); if(!p) return; await tick(p, t.getAttribute('data-mk-tick')); render(); return; }
     if(t.hasAttribute('data-mk-file')){
       const f = t.files && t.files[0]; if(!f) return;
       const text = await f.text();
-      if(t.getAttribute('data-mk-file') === 'results'){ const r = await importResults(text); showNoticeModal('Imported ' + r.added + ' post' + (r.added === 1 ? '' : 's') + '; ' + r.matched + ' matched to posts in the calendar.'); }
+      if(t.getAttribute('data-mk-file') === 'results'){ const r = await importResults(text); showNoticeModal('Imported ' + r.added + ' post' + (r.added === 1 ? '' : 's') + '; ' + r.matched + ' matched to posts in the calendar.' +
+        (r.added ? ' Saved to ' + Object.keys(r.by).map(function(k){ return accName(k) + ' (' + r.by[k] + ')'; }).join(' and ') + '.' : '') +
+        (Object.keys(r.skipped).length ? ' Skipped posts from ' + Object.keys(r.skipped).map(function(k){ return '@' + k; }).join(', ') + '.' : '')); }
       else { const n = await importPipeline(text); showNoticeModal('Imported ' + n + ' Instagram post' + (n === 1 ? '' : 's') + ' into the pipeline.'); }
       t.value = ''; render();
     } else if(t.hasAttribute('data-mk-set')){
@@ -644,7 +753,7 @@
   });
 
   // For Home (Needs you) and the order pop-up's Campaign field.
-  window.TTMarketing = { needs: needs, campaigns: campaigns, pieces: pieces, team: function(){ return X.team; }, save: save,
+  window.TTMarketing = { needs: needs, campaigns: allCampaigns, pieces: allPieces, team: function(){ return X.team; }, save: save,
     // For Product Lab: a launch campaign laid out from a template (posts start at Script).
     createCampaign: async function(c, tplId){ if(!X.loaded) await load(); await save('campaign', c); return tplId ? applyTemplate(c, tplId) : 0; }, load: function(){ return X.loaded ? Promise.resolve() : load(); }, loaded: function(){ return X.loaded; } };
   setTimeout(function(){ load().catch(function(){}); }, 3000);
@@ -665,6 +774,18 @@
     '.mk-btn.danger{color:var(--red);border-color:rgba(232,97,90,.45);background:transparent}',
     '#tabMarketing .mk-note{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px}',
     '#tabMarketing .mk-note.warn{border-color:var(--amber);background:rgba(240,168,60,.08)}',
+    '#tabMarketing .mk-acc{display:inline-flex;background:var(--input-bg);border:1px solid var(--line);border-radius:10px;padding:3px;margin-right:auto}',
+    '#tabMarketing .mk-acc button{border:none;background:transparent;border-radius:7px;padding:7px 16px;font:13.5px "Space Grotesk",sans-serif;color:var(--dim);cursor:pointer}',
+    '#tabMarketing .mk-acc button.on{background:var(--cyan);color:#06201d;font-weight:600}',
+    '#tabMarketing .mk-wsum{display:flex;gap:6px 18px;flex-wrap:wrap;font-size:13.5px;color:var(--text);margin:0 0 12px} #tabMarketing .mk-wsum .ok b{color:var(--green)} #tabMarketing .mk-wsum .low{color:var(--amber)}',
+    '#tabMarketing .mk-week{display:grid;grid-template-columns:repeat(7,minmax(150px,1fr));gap:8px;overflow-x:auto;padding-bottom:8px}',
+    '#tabMarketing .mk-wd{background:var(--input-bg);border:1px solid transparent;border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:6px;min-height:150px} #tabMarketing .mk-wd.today{border-color:var(--cyan)}',
+    '#tabMarketing .mk-wd-h{font-size:12px;color:var(--dim);padding:2px 4px}',
+    '#tabMarketing .mk-wc{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--dim);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--text)}',
+    '#tabMarketing .mk-wc.st-idea{border-style:dashed;opacity:.75} #tabMarketing .mk-wc.ready{border-color:var(--green)}',
+    '#tabMarketing .mk-wt{background:none;border:none;padding:0;text-align:left;cursor:pointer;color:var(--text);font:13px "Space Grotesk",sans-serif;display:flex;flex-direction:column;gap:2px;overflow-wrap:anywhere}',
+    '#tabMarketing .mk-ticks{display:flex;flex-direction:column;gap:2px}',
+    '#tabMarketing label.mk-tick{display:flex;gap:7px;align-items:center;margin:0;padding:3px 0;font-size:12.5px;color:var(--text);cursor:pointer} #tabMarketing .mk-tick input{width:16px;height:16px;margin:0;accent-color:var(--green)}',
     '#tabMarketing .mk-tabs{display:flex;gap:4px;flex-wrap:wrap;background:var(--input-bg);border-radius:12px;padding:4px;margin-bottom:14px;width:fit-content;max-width:100%}',
     '#tabMarketing .mk-tab{border:none;background:transparent;border-radius:9px;padding:8px 14px;font:13.5px "Space Grotesk",sans-serif;color:var(--dim);cursor:pointer}',
     '#tabMarketing .mk-tab.on{background:var(--panel);color:var(--text);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)}',
@@ -755,6 +876,7 @@
       '#tabMarketing .mk-day{min-height:58px;padding:3px}#tabMarketing .mk-chip{font-size:0;height:6px;padding:0;border-left-width:0;background:var(--c,var(--dim))}' +
       '#tabMarketing .mk-camp-a{margin-left:0}.mk-box .mk-3,#tabMarketing .mk-2,.mk-box .mk-2{grid-template-columns:1fr}' +
       '#tabMarketing .mk-grid{grid-template-columns:1fr}' +
+      '#tabMarketing .mk-week{grid-template-columns:1fr}#tabMarketing .mk-wd{min-height:0}#tabMarketing label.mk-tick{padding:7px 0}' +
     '}'
   ].join('');
   document.head.appendChild(css);
