@@ -289,7 +289,7 @@
     const rows = list.map(function(p){
       const r = resultsOf(p), v = verdict(p), f = per1k(r), e = enqOf(p);
       return '<tr><td>' + esc(fmt(p.postAt)) + '</td><td><button class="mk-wt" data-mk="edit-piece" data-id="' + esc(p.id) + '"><b>' + esc(p.title || 'Untitled') + '</b></button>' +
-        (p.permalink ? '<a class="mk-dim" href="' + esc(p.permalink) + '" target="_blank" rel="noopener">open</a>' : '<span class="mk-bad">no link</span>') + '</td>' +
+        (p.permalink ? '<a class="mk-dim" href="' + esc(p.permalink) + '" target="_blank" rel="noopener">open</a>' : '<span class="mk-bad">no link</span>') + ' ' + playBtn(p) + '</td>' +
         '<td>' + n0(r && r.views) + '</td><td>' + n0(r && r.reach) + '</td><td>' + (f == null ? '—' : (Math.round(f * 10) / 10)) + '</td><td>' + n0(r && r.saves) + '</td><td>' + n0(r && r.shares) + '</td><td>' + (e || '—') + '</td>' +
         '<td><span class="mk-verdict v-' + v.k + '" title="' + esc(v.why) + '">' + esc(v.t) + '</span><div class="mk-dim mk-why">' + esc(v.why) + '</div></td>' +
         '<td class="mk-ra"><button class="mk-btn" data-mk="res-add" data-id="' + esc(p.id) + '">' + (r ? 'Update numbers' : 'Add numbers') + '</button>' +
@@ -308,6 +308,23 @@
       if(!await save('piece', Object.assign({}, p, { results: res }))) return false;
       showToast('Numbers saved');
     });
+  }
+
+  // ---------- watch the finished video ----------
+  function driveId(u){ const m = String(u || '').match(/\/d\/([\w-]{10,})/) || String(u || '').match(/[?&]id=([\w-]{10,})/); return m ? m[1] : ''; }
+  function playBtn(p){ return p.videoUrl ? '<button class="mk-play" data-mk="play" data-id="' + esc(p.id) + '" title="Play the finished video">▶ Play</button>' : ''; }
+  function playVideo(p){
+    if(!p || !p.videoUrl) return;
+    let v = document.getElementById('mkViewer');
+    if(!v){ v = document.createElement('div'); v.id = 'mkViewer'; v.className = 'mk-viewer'; document.body.appendChild(v);
+      v.addEventListener('click', function(e){ if(e.target === v || e.target.closest('[data-mkv=close]')){ v.classList.remove('on'); v.innerHTML = ''; } });
+      document.addEventListener('keydown', function(e){ if(e.key === 'Escape' && v.classList.contains('on')){ v.classList.remove('on'); v.innerHTML = ''; } }); }
+    const id = driveId(p.videoUrl), url = esc(p.videoUrl);
+    const media = id ? '<iframe src="https://drive.google.com/file/d/' + id + '/preview" allow="autoplay; fullscreen" allowfullscreen></iframe>'
+      : '<video src="' + url + '" controls autoplay playsinline></video>';
+    v.innerHTML = '<div class="mk-vbox"><div class="mk-vh"><b>' + esc(p.title || 'Video') + '</b><button class="mk-x" data-mkv="close" aria-label="Close">✕</button></div>' + media +
+      '<div class="mk-vf"><a href="' + url + '" target="_blank" rel="noopener">Open in ' + (id ? 'Drive' : 'a new tab') + '</a>' + (id ? '<span class="mk-dim">Won’t play? Sign in to Google, or ask for access to the file.</span>' : '') + '</div></div>';
+    v.classList.add('on');
   }
 
   // ---------- today: post from here ----------
@@ -333,7 +350,7 @@
       (done ? '<span class="mk-verdict v-repeat">Posted</span>' : isReady(p) ? '<span class="mk-verdict v-repeat">Ready</span>' : '<span class="mk-verdict v-hook">Not approved</span>') + '</div>' +
       (p.caption ? '<div class="mk-cap">' + esc(p.caption) + '</div>' : '<p class="mk-bad">No caption yet.</p>') +
       (done ? '' : '<div class="mk-ticks mk-ticks-row">' + READY.map(function(k){ return '<label class="mk-tick"><input type="checkbox" data-mk-tick="' + k[0] + '" data-id="' + esc(p.id) + '"' + (r[k[0]] ? ' checked' : '') + '> ' + k[1] + '</label>'; }).join('') + '</div>') +
-      '<div class="mk-row-a">' + (p.videoUrl ? '<a class="mk-btn" href="' + esc(p.videoUrl) + '" target="_blank" rel="noopener">Open video</a>' : '<button class="mk-btn" data-mk="edit-piece" data-id="' + esc(p.id) + '">Add video link</button>') +
+      '<div class="mk-row-a">' + (p.videoUrl ? '<button class="mk-btn primary" data-mk="play" data-id="' + esc(p.id) + '">▶ Play video</button>' : '<button class="mk-btn" data-mk="edit-piece" data-id="' + esc(p.id) + '">Add video link</button>') +
       (p.caption ? '<button class="mk-btn" data-mk="copy-cap" data-id="' + esc(p.id) + '">Copy caption</button>' : '') +
       (done ? (p.permalink ? '<a class="mk-btn" href="' + esc(p.permalink) + '" target="_blank" rel="noopener">View on Instagram</a>' : '<button class="mk-btn primary" data-mk="mark-posted" data-id="' + esc(p.id) + '">Add Instagram link</button>') : '<button class="mk-btn primary" data-mk="mark-posted" data-id="' + esc(p.id) + '">Mark posted</button>') +
       '<button class="mk-btn" data-mk="edit-piece" data-id="' + esc(p.id) + '">Edit</button></div></div>';
@@ -521,7 +538,7 @@
   function pieceRow(p){
     const c = campaign(p.campaignId);
     return '<div class="mk-prow" data-mk="edit-piece" data-id="' + p.id + '"><span class="mk-cdot" style="background:' + campColour(c) + '"></span><b>' + esc(p.title || 'Untitled') + '</b>' +
-      '<span class="mk-dim">' + fmt(p.postAt) + ' · ' + esc(p.format || '') + (c ? ' · ' + esc(c.name) : '') + '</span><span class="mk-stage st-' + p.stage + '">' + esc(label(STAGES, p.stage)) + '</span></div>';
+      '<span class="mk-dim">' + fmt(p.postAt) + ' · ' + esc(p.format || '') + (c ? ' · ' + esc(c.name) : '') + '</span><span class="mk-stagebox">' + playBtn(p) + '<span class="mk-stage st-' + p.stage + '">' + esc(label(STAGES, p.stage)) + '</span></span></div>';
   }
   function weekHtml(){
     const s = settings(), t = today(), from = addDays(weekStart(t), 7 * V.weekOff), to = addDays(from, 7);
@@ -544,7 +561,7 @@
   function weekCard(p){
     const c = campaign(p.campaignId), r = ready(p), time = String(p.postAt || '').slice(11, 16), done = p.stage === 'posted';
     return '<div class="mk-wc st-' + p.stage + (!done && isReady(p) ? ' ready' : '') + '" style="border-left-color:' + campColour(c) + '"><button class="mk-wt" data-mk="edit-piece" data-id="' + esc(p.id) + '"><b>' + esc(p.title || 'Untitled') + '</b>' +
-      '<span class="mk-dim">' + esc([time, p.format, label(STAGES, p.stage)].filter(Boolean).join(' · ')) + '</span></button>' +
+      '<span class="mk-dim">' + esc([time, p.format, label(STAGES, p.stage)].filter(Boolean).join(' · ')) + '</span></button>' + playBtn(p) +
       (done ? '' : '<div class="mk-ticks">' + READY.map(function(k){ return '<label class="mk-tick"><input type="checkbox" data-mk-tick="' + k[0] + '" data-id="' + esc(p.id) + '"' + (r[k[0]] ? ' checked' : '') + '> ' + k[1] + '</label>'; }).join('') + '</div>' +
         (r.approved && r.approvedAt ? '<span class="mk-dim">Approved ' + fmt(r.approvedAt) + (r.approvedBy ? ' by ' + esc(r.approvedBy.split('@')[0]) : '') + '</span>' : '') +
         (p.stage === 'scheduled' && !isReady(p) ? '<span class="mk-bad">Scheduled but not ready</span>' : '')) + '</div>';
@@ -581,7 +598,7 @@
         const c = campaign(p.campaignId), late = p.postAt && dayOf(p.postAt) < today() && ['scheduled', 'posted'].indexOf(p.stage) === -1 && p.stage !== 'idea';
         return '<div class="mk-card" data-mk="edit-piece" data-id="' + p.id + '" style="border-left-color:' + campColour(c) + '"><b>' + esc(p.title || 'Untitled') + '</b>' +
           '<span class="' + (late ? 'mk-bad' : 'mk-dim') + '">' + (p.postAt ? fmt(p.postAt) : 'no date') + ' · ' + esc(p.format || '') + ' · ' + esc(p.voice || '') + '</span>' +
-          (c ? '<span class="mk-dim">' + esc(c.name) + '</span>' : '') + '</div>';
+          (c ? '<span class="mk-dim">' + esc(c.name) + '</span>' : '') + (p.videoUrl ? '<div>' + playBtn(p) + '</div>' : '') + '</div>';
       }).join('') + (st[0] === 'idea' ? '<button class="mk-add" data-mk="new-piece">+ Idea</button>' : '') + '</div>';
     }).join('') + '</div>';
   }
@@ -802,6 +819,7 @@
     else if(a === 'account'){ if(id === V.account) return; V.account = id === 'daily' ? 'daily' : 'india'; try{ localStorage.setItem('tt_mkt_account', V.account); }catch(err){} render(); }
     else if(a === 'week'){ const d = +b.getAttribute('data-d'); V.weekOff = d ? V.weekOff + d : 1; render(); }
     else if(a === 'day'){ editPiece({ stage: b.getAttribute('data-stage') || 'idea', format: 'Reel', voice: 'Brand', phase: 'awareness', postAt: b.getAttribute('data-d') + 'T20:00' }); }
+    else if(a === 'play'){ e.stopPropagation(); playVideo(byId(id)); }
     else if(a === 'mark-posted') markPosted(byId(id));
     else if(a === 'res-add') addResults(byId(id));
     else if(a === 'copy-cap'){ const p = byId(id), t = p && p.caption || ''; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function(){ showToast('Caption copied'); }).catch(function(){ prompt('Copy:', t); }); }
@@ -892,6 +910,13 @@
     '.mk-btn.danger{color:var(--red);border-color:rgba(232,97,90,.45);background:transparent}',
     '#tabMarketing .mk-note{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px}',
     '#tabMarketing .mk-note.warn{border-color:var(--amber);background:rgba(240,168,60,.08)}',
+    '#tabMarketing .mk-play{border:1px solid var(--cyan);background:transparent;color:var(--cyan);border-radius:999px;padding:3px 10px;font:600 11.5px "Space Grotesk",sans-serif;cursor:pointer;white-space:nowrap} #tabMarketing .mk-play:hover{background:var(--cyan);color:#06201d}',
+    '#tabMarketing .mk-stagebox{grid-area:s;display:flex;gap:6px;align-items:center} #tabMarketing .mk-wc .mk-play{align-self:flex-start} #tabMarketing .mk-card .mk-play{margin-top:4px}',
+    '.mk-viewer{position:fixed;inset:0;background:rgba(10,14,18,.78);display:none;align-items:center;justify-content:center;z-index:9998;padding:16px} .mk-viewer.on{display:flex}',
+    '.mk-vbox{background:var(--panel,#fff);border-radius:14px;width:min(420px,100%);max-height:96vh;display:flex;flex-direction:column;overflow:hidden}',
+    '.mk-vh{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;font:14px "Space Grotesk",sans-serif;color:var(--text)} .mk-vh .mk-x{border:none;background:none;font-size:18px;cursor:pointer;color:var(--dim)}',
+    '.mk-vbox iframe,.mk-vbox video{width:100%;aspect-ratio:9/16;max-height:78vh;border:0;background:#000;display:block}',
+    '.mk-vf{display:flex;flex-direction:column;gap:2px;padding:10px 14px;font:13px "Space Grotesk",sans-serif} .mk-vf a{color:var(--cyan)}',
     '#tabMarketing .mk-today{display:flex;flex-direction:column;gap:12px;margin-bottom:12px}',
     '#tabMarketing .mk-tcard{display:flex;flex-direction:column;gap:10px;margin:0;border-left:3px solid var(--amber)} #tabMarketing .mk-tcard.ready{border-left-color:var(--green)} #tabMarketing .mk-tcard.done{border-left-color:var(--cyan)}',
     '#tabMarketing .mk-th{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}',
