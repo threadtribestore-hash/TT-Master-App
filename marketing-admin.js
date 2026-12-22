@@ -22,6 +22,9 @@
   const ACCOUNTS = [['india', 'India', '@threadtribe.india'], ['daily', 'Daily', '@threadtribe.daily']];
   const PER_ACCOUNT = ['cadenceMin', 'cadenceMax', 'dismissed'];  // settings each account keeps its own copy of
   const READY = [['footage', 'Footage'], ['caption', 'Caption'], ['approved', 'Approved']];
+  // Ticked one by one before a reel can be approved.
+  const CHECKS = [['hand', 'The first frame shows the product, close, in a hand'], ['ip', 'No licensed characters or other brands’ logos'],
+    ['moq', 'Prices and MOQ are right (MOQ is 100)'], ['sound', 'Watched it once with the sound on'], ['names', 'Any customer names shown are OK to show']];
   const STAGES = [['idea', 'Idea'], ['script', 'Script'], ['shoot', 'Shoot'], ['edit', 'Edit'], ['review', 'Review'], ['scheduled', 'Scheduled'], ['posted', 'Posted']];
   const PHASES = [['awareness', 'Awareness'], ['engagement', 'Engagement & trust'], ['conversion', 'Conversion']];
   const FORMATS = ['Reel', 'Carousel', 'Static', 'Story'];
@@ -157,7 +160,7 @@
     return l ? leadAccount(l.data) : 'india';
   }
   function enquiriesBetween(a, b){
-    const logged = mine(kind('enquiry')).filter(function(e){ return e.date >= a && e.date < b; });
+    const logged = mine(kind('enquiry')).filter(function(e){ return !e.leadOnly && e.date >= a && e.date < b; });
     const leads = X.leads.filter(function(l){ return leadAccount(l.data) === V.account; }).filter(function(l){ const d = dayOf((l.data || {}).createdAt || l.updated_at); return d >= a && d < b; });
     return { logged: logged, leads: leads, n: logged.length + leads.length };
   }
@@ -249,6 +252,105 @@
     return n ? [{ level: 2, rank: 1, score: n, text: n + ' asset' + (n === 1 ? '' : 's') + ' waiting for approval', act: 'tab', id: 'marketing', btn: 'Assets' }] : [];
   }
 
+  function approveChecks(p){
+    const html = '<p class="mk-dim">Approve “' + esc(p.title || 'this reel') + '” once all of these are true.</p>' +
+      CHECKS.map(function(c){ return '<label class="mk-check"><input type="checkbox" name="ck_' + c[0] + '"> ' + esc(c[1]) + '</label>'; }).join('');
+    openModal('Before approving', html, async function(f){
+      if(CHECKS.some(function(c){ return !f('ck_' + c[0]); })){ showNoticeModal('Tick every check, or fix the reel first.'); return false; }
+      const r = Object.assign(ready(p), { approved: true, approvedBy: (typeof cloud !== 'undefined' && cloud.email) || '', approvedAt: new Date().toISOString(), checks: CHECKS.map(function(c){ return c[0]; }) });
+      if(!await save('piece', Object.assign({}, p, { ready: r }))) return false;
+      showToast('Approved');
+    });
+  }
+
+  // ---------- results and verdicts, one reel at a time ----------
+  // Imported numbers and numbers typed in from Insights: whichever is newer wins.
+  function resultsOf(p){
+    const ms = allMetrics().filter(function(m){ return m.pieceId === p.id; }).sort(function(a, b){ return (b.importedAt || '').localeCompare(a.importedAt || ''); });
+    const imp = ms[0], man = p.results;
+    if(imp && (!man || dayOf(imp.importedAt) >= (man.at || ''))) return Object.assign({ src: 'import' }, imp);
+    return man ? Object.assign({ src: 'manual' }, man) : null;
+  }
+  function enqOf(p){ return kind('enquiry').filter(function(e){ return e.pieceId === p.id; }).length; }
+  function per1k(r){ const base = r && (r.reach || r.views); return base ? (r.follows || 0) / base * 1000 : null; }
+  function verdict(p){
+    const r = resultsOf(p), posted = dayOf(p.postAt), age = posted ? Math.floor((new Date(today()) - new Date(posted)) / DAY) : 0, f = per1k(r);
+    if(enqOf(p)) return { k: 'repeat', t: 'Repeat', why: 'Brought a trade enquiry' };
+    if(!r) return { k: 'none', t: 'Add numbers', why: 'No results yet' };
+    if(age < 7) return { k: 'wait', t: 'Check ' + fmt(addDays(posted, 7)), why: 'Verdicts come after 7 days' };
+    if((r.views || 0) < 1000) return { k: 'hook', t: 'Fix the hook', why: 'Under 1,000 views' + (f >= 2 ? ', but it converts well: keep the content, change the first second' : ': the first second isn’t stopping people') };
+    if(f != null && f >= 2) return { k: 'repeat', t: 'Repeat', why: '2+ follows per 1,000 reached' };
+    return { k: 'offer', t: 'Change the offer', why: 'Seen, but few follows and no enquiries' };
+  }
+  function n0(v){ return v == null || v === '' ? '—' : Math.round(v).toLocaleString('en-IN'); }
+  function resultsHtml(){
+    const list = pieces().filter(function(p){ return p.stage === 'posted'; }).sort(function(a, b){ return (b.postAt || '').localeCompare(a.postAt || ''); });
+    if(!list.length) return '<div class="panel"><p class="mk-dim">Nothing posted on ' + esc(handle(V.account)) + ' yet. Mark a reel as posted from Today, then add its numbers here.</p></div>';
+    const rows = list.map(function(p){
+      const r = resultsOf(p), v = verdict(p), f = per1k(r), e = enqOf(p);
+      return '<tr><td>' + esc(fmt(p.postAt)) + '</td><td><button class="mk-wt" data-mk="edit-piece" data-id="' + esc(p.id) + '"><b>' + esc(p.title || 'Untitled') + '</b></button>' +
+        (p.permalink ? '<a class="mk-dim" href="' + esc(p.permalink) + '" target="_blank" rel="noopener">open</a>' : '<span class="mk-bad">no link</span>') + '</td>' +
+        '<td>' + n0(r && r.views) + '</td><td>' + n0(r && r.reach) + '</td><td>' + (f == null ? '—' : (Math.round(f * 10) / 10)) + '</td><td>' + n0(r && r.saves) + '</td><td>' + n0(r && r.shares) + '</td><td>' + (e || '—') + '</td>' +
+        '<td><span class="mk-verdict v-' + v.k + '" title="' + esc(v.why) + '">' + esc(v.t) + '</span><div class="mk-dim mk-why">' + esc(v.why) + '</div></td>' +
+        '<td class="mk-ra"><button class="mk-btn" data-mk="res-add" data-id="' + esc(p.id) + '">' + (r ? 'Update numbers' : 'Add numbers') + '</button>' +
+        (v.k === 'repeat' || v.k === 'hook' ? '<button class="mk-btn" data-mk="again" data-id="' + esc(p.id) + '">' + (v.k === 'repeat' ? 'Make another like this' : 'Remake with a new hook') + '</button>' : '') + '</td></tr>';
+    }).join('');
+    return '<div class="panel"><div class="mk-res-wrap"><table class="mk-res"><thead><tr><th>Posted</th><th>Reel</th><th>Views</th><th>Reach</th><th>Follows / 1,000</th><th>Saves</th><th>Shares</th><th>Enquiries</th><th>Verdict</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<p class="mk-dim">Numbers come from the weekly import, or type them in from the reel’s Insights. Repeat: 2+ follows per 1,000 reached or a trade enquiry. Fix the hook: under 1,000 views. Change the offer: seen, but few follows.</p></div>';
+  }
+  function addResults(p){
+    const r = p.results || {};
+    const html = '<p class="mk-dim">From the reel’s Insights on Instagram.</p><div class="mk-3">' + inp('views', 'Views', r.views, 'number') + inp('reach', 'Accounts reached', r.reach, 'number') + inp('follows', 'Follows', r.follows, 'number') + '</div>' +
+      '<div class="mk-3">' + inp('saves', 'Saves', r.saves, 'number') + inp('shares', 'Shares', r.shares, 'number') + inp('likes', 'Likes', r.likes, 'number') + '</div>';
+    openModal('Results · ' + (p.title || 'reel'), html, async function(f){
+      const res = { at: today() }; ['views', 'reach', 'follows', 'saves', 'shares', 'likes'].forEach(function(k){ const v = f(k); res[k] = v === '' ? null : Math.max(0, +v || 0); });
+      if(res.views == null){ showNoticeModal('Add at least the views.'); return false; }
+      if(!await save('piece', Object.assign({}, p, { results: res }))) return false;
+      showToast('Numbers saved');
+    });
+  }
+
+  // ---------- today: post from here ----------
+  function todayHtml(){
+    const t = today(), ps = pieces();
+    const due = ps.filter(function(p){ return dayOf(p.postAt) === t && p.stage !== 'idea'; }).sort(function(a, b){ return (a.postAt || '').localeCompare(b.postAt || ''); });
+    const next = ps.filter(function(p){ return dayOf(p.postAt) > t && p.stage !== 'posted' && p.stage !== 'idea'; }).sort(function(a, b){ return (a.postAt || '').localeCompare(b.postAt || ''); }).slice(0, 4);
+    const late = ps.filter(function(p){ const d = dayOf(p.postAt); return d && d < t && ['review', 'scheduled'].indexOf(p.stage) !== -1; });
+    const numbers = ps.filter(function(p){ const d = dayOf(p.postAt); return p.stage === 'posted' && d && d <= addDays(t, -2) && d >= addDays(t, -14) && !resultsOf(p); });
+    let h = '<div class="mk-today">';
+    h += due.length ? due.map(todayCard).join('') : '<div class="panel"><b>Nothing planned for today on ' + esc(handle(V.account)) + '.</b><p class="mk-dim">' + (next.length ? 'Next up: ' + esc(next[0].title || 'Untitled') + ', ' + esc(fmt(next[0].postAt)) + '. Move it to today, or post something else.' : 'Add a reel for today, or pick one from Ideas.') + '</p><button class="mk-btn primary" data-mk="day" data-d="' + t + '" data-stage="review">+ Post for today</button></div>';
+    h += '</div><div class="mk-grid">';
+    h += '<div class="panel"><div class="panel-title">Next up</div>' + (next.length ? next.map(pieceRow).join('') : '<p class="mk-dim">Nothing planned after today.</p>') + '</div>';
+    h += '<div class="panel"><div class="panel-title">Needs you</div>' +
+      (late.length ? late.map(function(p){ return '<div class="mk-prow" data-mk="edit-piece" data-id="' + esc(p.id) + '"><span class="mk-cdot" style="background:var(--red)"></span><b>' + esc(p.title || 'Untitled') + '</b><span class="mk-dim">Was due ' + esc(fmt(p.postAt)) + '. Posted? Mark it, or move the date.</span><span class="mk-stage st-' + p.stage + '">' + esc(label(STAGES, p.stage)) + '</span></div>'; }).join('') : '') +
+      (numbers.length ? numbers.map(function(p){ return '<div class="mk-prow" data-mk="res-add" data-id="' + esc(p.id) + '"><span class="mk-cdot" style="background:var(--amber)"></span><b>' + esc(p.title || 'Untitled') + '</b><span class="mk-dim">Posted ' + esc(fmt(p.postAt)) + ': add its numbers from Insights</span><span class="mk-stage">Numbers</span></div>'; }).join('') : '') +
+      (!late.length && !numbers.length ? '<p class="mk-dim">All caught up.</p>' : '') + '</div></div>';
+    return h;
+  }
+  function todayCard(p){
+    const r = ready(p), done = p.stage === 'posted', time = String(p.postAt || '').slice(11, 16);
+    return '<div class="panel mk-tcard' + (done ? ' done' : isReady(p) ? ' ready' : '') + '"><div class="mk-th"><div><b>' + esc(p.title || 'Untitled') + '</b><div class="mk-dim">' + esc([time ? 'Today ' + time : 'Today', p.format, label(STAGES, p.stage)].filter(Boolean).join(' · ')) + '</div></div>' +
+      (done ? '<span class="mk-verdict v-repeat">Posted</span>' : isReady(p) ? '<span class="mk-verdict v-repeat">Ready</span>' : '<span class="mk-verdict v-hook">Not approved</span>') + '</div>' +
+      (p.caption ? '<div class="mk-cap">' + esc(p.caption) + '</div>' : '<p class="mk-bad">No caption yet.</p>') +
+      (done ? '' : '<div class="mk-ticks mk-ticks-row">' + READY.map(function(k){ return '<label class="mk-tick"><input type="checkbox" data-mk-tick="' + k[0] + '" data-id="' + esc(p.id) + '"' + (r[k[0]] ? ' checked' : '') + '> ' + k[1] + '</label>'; }).join('') + '</div>') +
+      '<div class="mk-row-a">' + (p.videoUrl ? '<a class="mk-btn" href="' + esc(p.videoUrl) + '" target="_blank" rel="noopener">Open video</a>' : '<button class="mk-btn" data-mk="edit-piece" data-id="' + esc(p.id) + '">Add video link</button>') +
+      (p.caption ? '<button class="mk-btn" data-mk="copy-cap" data-id="' + esc(p.id) + '">Copy caption</button>' : '') +
+      (done ? (p.permalink ? '<a class="mk-btn" href="' + esc(p.permalink) + '" target="_blank" rel="noopener">View on Instagram</a>' : '<button class="mk-btn primary" data-mk="mark-posted" data-id="' + esc(p.id) + '">Add Instagram link</button>') : '<button class="mk-btn primary" data-mk="mark-posted" data-id="' + esc(p.id) + '">Mark posted</button>') +
+      '<button class="mk-btn" data-mk="edit-piece" data-id="' + esc(p.id) + '">Edit</button></div></div>';
+  }
+  function markPosted(p){
+    const now = new Date(), local = iso(now) + 'T' + String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+    const html = (isReady(p) || p.stage === 'posted' ? '' : '<p class="mk-bad">This reel isn’t approved yet.</p>') +
+      inp('permalink', 'Instagram link', p.permalink, 'url', 'https://www.instagram.com/reel/…') + inp('postedAt', 'Posted at', p.stage === 'posted' && p.postAt ? String(p.postAt).slice(0, 16) : local, 'datetime-local') +
+      '<p class="mk-dim">The link lets imported results match this reel. Copy it from the reel’s ⋯ menu.</p>';
+    openModal('Mark posted', html, async function(f){
+      const link = f('permalink');
+      if(link && !/instagram\.com\//i.test(link)){ showNoticeModal('That doesn’t look like an Instagram link.'); return false; }
+      if(!await save('piece', Object.assign({}, p, { stage: 'posted', permalink: link, postAt: f('postedAt') || local }))) return false;
+      showToast(link ? 'Marked posted' : 'Marked posted. Add the link later so results match');
+    });
+  }
+
   // ---------- ready to post: footage, caption, approved ----------
   function ready(p){ return Object.assign({ footage: false, caption: false, approved: false }, p.ready); }
   function isReady(p){ const r = ready(p); return r.footage && r.caption && r.approved; }
@@ -257,6 +359,7 @@
     const r = ready(p), on1 = !r[k];
     if(on1 && k === 'caption' && !String(p.caption || '').trim()){ showToast('Write the caption first'); editPiece(p); return; }
     if(on1 && k === 'approved' && !(r.footage && r.caption)){ showToast('Tick footage and caption before approving'); return; }
+    if(on1 && k === 'approved'){ approveChecks(p); return; }
     r[k] = on1;
     if(k === 'approved'){ r.approvedBy = on1 ? ((typeof cloud !== 'undefined' && cloud.email) || '') : ''; r.approvedAt = on1 ? new Date().toISOString() : ''; }
     else if(!on1 && r.approved){ r.approved = false; r.approvedBy = ''; r.approvedAt = ''; showToast('Approval removed: ' + label(READY, k).toLowerCase() + ' is no longer ready'); }
@@ -390,7 +493,7 @@
       '<div class="mk-actions"><button class="mk-btn" data-mk="log-enq">+ Log enquiry</button><button class="mk-btn" data-mk="new-piece">+ Post</button><button class="mk-btn primary" data-mk="new-camp">+ Campaign</button></div></div>';
     if(X.missing) h += '<div class="mk-note warn">Marketing isn’t set up in the cloud yet. Run <b>marketing_setup.sql</b> (in ~/PrintFarm/tt-bridge) in Supabase → SQL Editor, then reopen this tab.</div>';
     else if(X.local) h += '<div class="mk-note">Not signed in to cloud sync: marketing data is kept on this device only and isn’t shared with your team.</div>';
-    return h + '<div class="mk-tabs">' + chip('overview', 'Overview') + chip('week', 'Next week') + chip('calendar', 'Calendar') + chip('pipeline', 'Pipeline') + chip('campaigns', 'Campaigns') + chip('assets', 'Assets') + chip('ideas', 'Ideas') + chip('settings', 'Settings') + '</div>';
+    return h + '<div class="mk-tabs">' + chip('overview', 'Overview') + chip('today', 'Today') + chip('week', 'Next week') + chip('results', 'Results') + chip('calendar', 'Calendar') + chip('pipeline', 'Pipeline') + chip('campaigns', 'Campaigns') + chip('assets', 'Assets') + chip('ideas', 'Ideas') + chip('settings', 'Settings') + '</div>';
   }
   function trend(cur, was){ if(was == null) return ''; const d = cur - was; return '<span class="mk-trend ' + (d > 0 ? 'up' : d < 0 ? 'down' : '') + '">' + (d > 0 ? '▲ ' : d < 0 ? '▼ ' : '') + (d === 0 ? 'same as' : Math.abs(d) + (d > 0 ? ' more than' : ' fewer than')) + ' last ' + '</span>'; }
   function overviewHtml(){
@@ -559,7 +662,7 @@
   function render(){
     const root = document.getElementById('marketingRoot'); if(!root) return;
     if(!X.loaded){ root.innerHTML = '<p class="mk-dim">Loading…</p>'; load().then(render); return; }
-    const body = V.view === 'week' ? weekHtml() : V.view === 'calendar' ? calendarHtml() : V.view === 'pipeline' ? pipelineHtml() : V.view === 'campaigns' ? campaignsHtml() :
+    const body = V.view === 'today' ? todayHtml() : V.view === 'results' ? resultsHtml() : V.view === 'week' ? weekHtml() : V.view === 'calendar' ? calendarHtml() : V.view === 'pipeline' ? pipelineHtml() : V.view === 'campaigns' ? campaignsHtml() :
       V.view === 'assets' ? assetsHtml() : V.view === 'ideas' ? ideasHtml() : V.view === 'settings' ? settingsHtml() : overviewHtml();
     root.innerHTML = header() + body;
   }
@@ -597,6 +700,7 @@
       '<div class="mk-3">' + sel('format', 'Format', FORMATS, p.format) + sel('voice', 'Voice', VOICES, p.voice) + sel('phase', 'Funnel phase', PHASES, p.phase) + '</div>' +
       '<div class="mk-2">' + sel('account', 'Account', ACCOUNTS, acc) + sel('campaignId', 'Campaign (' + accName(acc) + ')', campaignList(acc), p.campaignId || '') + '</div>' + sel('product', 'Product', productList(), p.product || '') +
       area('hook', 'Hook (first 2 seconds)', p.hook) + '<div class="mk-2">' + area('shootSetup', 'Shoot setup', p.shootSetup) + area('caption', 'Caption', p.caption) + '</div>' +
+      inp('videoUrl', 'Finished video (Drive link)', p.videoUrl, 'url', 'https://drive.google.com/file/d/…') +
       '<div class="mk-2">' + inp('shootBy', 'Shoot by', p.shootBy, 'date') + inp('editBy', 'Edit by', p.editBy, 'date') + '</div>' +
       inp('cta', 'Call to action', p.cta, 'text', 'e.g. WhatsApp link with KARA25, or DM KARA') +
       (assets.length ? '<label>Assets<select name="assetIds" multiple size="4">' + assets.map(function(a){ return '<option value="' + a.id + '"' + ((p.assetIds || []).indexOf(a.id) !== -1 ? ' selected' : '') + '>' + esc(a.title || a.url) + '</option>'; }).join('') + '</select></label>' : '') +
@@ -605,7 +709,7 @@
       if(!f('title')){ showNoticeModal('Give the post a title.'); return false; }
       const capWas = String(p.caption || '').trim(), moved = f('account') !== acc;
       p.account = f('account');
-      ['title', 'stage', 'format', 'voice', 'phase', 'campaignId', 'product', 'hook', 'shootSetup', 'caption', 'shootBy', 'editBy', 'cta', 'permalink', 'notes', 'postAt'].forEach(function(k){ p[k] = f(k); });
+      ['title', 'stage', 'format', 'voice', 'phase', 'campaignId', 'product', 'hook', 'shootSetup', 'caption', 'shootBy', 'editBy', 'cta', 'permalink', 'notes', 'postAt', 'videoUrl'].forEach(function(k){ p[k] = f(k); });
       if(assets.length) p.assetIds = f('assetIds');
       if(!p.created) p.created = today();
       let note = '';
@@ -661,6 +765,7 @@
   function logEnquiry(){
     const html = '<div class="mk-2">' + inp('date', 'Date', today(), 'date') + sel('via', 'Came in by', ['Instagram DM', 'WhatsApp (from Instagram)', 'Comment', 'Call'], 'Instagram DM') + '</div>' +
       '<div class="mk-2">' + inp('name', 'Business or person', '') + inp('phone', 'Phone (optional)', '', 'tel') + '</div>' + sel('campaignId', 'Campaign (if they mentioned a code or post)', campaignList(), '') +
+      sel('pieceId', 'Which reel brought them (if you know)', [['', 'Not sure']].concat(pieces().filter(function(p){ return p.stage === 'posted' && dayOf(p.postAt) >= addDays(today(), -45); }).sort(function(a, b){ return (b.postAt || '').localeCompare(a.postAt || ''); }).map(function(p){ return [p.id, fmt(p.postAt) + ' · ' + (p.title || 'Untitled')]; })), '') +
       (window.TTSales && window.TTSales.createLead ? sel('channel', 'Hand to a salesperson as a lead', [['', 'No, just count it'], ['toys', 'Toys'], ['lighting', 'Lighting'], ['gifting', 'HoReCa & gifting']], '') : '') +
       '<label class="mk-check"><input type="checkbox" name="trade" checked> Trade enquiry (dealer, wholesaler, reseller, corporate)</label>' + area('note', 'Note', '') +
       '<p class="mk-dim">Don’t log ones a rep has already added as a lead with source Instagram; those are counted already.</p>';
@@ -672,10 +777,14 @@
         if(!f('name')){ showNoticeModal('Add the business or person to hand it to a salesperson.'); return false; }
         const r = await window.TTSales.createLead(ch, { business: f('name'), phone: f('phone'), notes: [f('via'), c ? 'Campaign ' + c.name + (c.code ? ' (' + c.code + ')' : '') : '', f('note')].filter(Boolean).join(' \u00b7 '), campaignId: f('campaignId') || '', account: V.account, campaign: c ? c.code || c.name : '' });
         // Leads with source Instagram already count toward the north star, so don't count it twice.
-        if(r.ok){ showToast('Lead created' + (r.owner ? ' for ' + r.owner : '') + '; it counts as an Instagram enquiry'); return; }
+        if(r.ok){
+          // The lead already counts toward the north star; this record only credits the reel.
+          if(f('pieceId')) await save('enquiry', { account: V.account, date: f('date'), via: f('via'), name: f('name'), pieceId: f('pieceId'), campaignId: f('campaignId'), trade: f('trade'), leadOnly: true });
+          showToast('Lead created' + (r.owner ? ' for ' + r.owner : '') + '; it counts as an Instagram enquiry'); return;
+        }
         leadNote = ' (lead not created: ' + r.why + ')';
       }
-      await save('enquiry', { account: c ? accOf(c) : V.account, date: f('date'), via: f('via'), name: f('name'), phone: f('phone'), campaignId: f('campaignId'), trade: f('trade'), note: f('note') });
+      await save('enquiry', { account: c ? accOf(c) : V.account, date: f('date'), via: f('via'), name: f('name'), phone: f('phone'), campaignId: f('campaignId'), pieceId: f('pieceId'), trade: f('trade'), note: f('note') });
       showToast('Enquiry logged' + leadNote);
     });
   }
@@ -693,6 +802,15 @@
     else if(a === 'account'){ if(id === V.account) return; V.account = id === 'daily' ? 'daily' : 'india'; try{ localStorage.setItem('tt_mkt_account', V.account); }catch(err){} render(); }
     else if(a === 'week'){ const d = +b.getAttribute('data-d'); V.weekOff = d ? V.weekOff + d : 1; render(); }
     else if(a === 'day'){ editPiece({ stage: b.getAttribute('data-stage') || 'idea', format: 'Reel', voice: 'Brand', phase: 'awareness', postAt: b.getAttribute('data-d') + 'T20:00' }); }
+    else if(a === 'mark-posted') markPosted(byId(id));
+    else if(a === 'res-add') addResults(byId(id));
+    else if(a === 'copy-cap'){ const p = byId(id), t = p && p.caption || ''; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function(){ showToast('Caption copied'); }).catch(function(){ prompt('Copy:', t); }); }
+    else if(a === 'again'){
+      const p = byId(id); if(!p) return; const v = verdict(p), r = resultsOf(p);
+      await save('piece', { account: accOf(p), title: (v.k === 'repeat' ? 'Another like: ' : 'New hook for: ') + (p.title || 'reel'), stage: 'idea', format: p.format, voice: p.voice, phase: p.phase, campaignId: p.campaignId || '', product: p.product || '',
+        hook: v.k === 'repeat' ? p.hook || '' : '', notes: (v.k === 'repeat' ? 'Repeat of' : 'Remake of') + ' “' + (p.title || '') + '” (' + n0(r && r.views) + ' views). ' + v.why + '.', created: today() });
+      showToast('Added to Ideas in the pipeline'); render();
+    }
     else if(a === 'new-camp') editCampaign(null);
     else if(a === 'edit-camp') editCampaign(byId(id));
     else if(a === 'new-asset') editAsset(null);
@@ -774,6 +892,17 @@
     '.mk-btn.danger{color:var(--red);border-color:rgba(232,97,90,.45);background:transparent}',
     '#tabMarketing .mk-note{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px}',
     '#tabMarketing .mk-note.warn{border-color:var(--amber);background:rgba(240,168,60,.08)}',
+    '#tabMarketing .mk-today{display:flex;flex-direction:column;gap:12px;margin-bottom:12px}',
+    '#tabMarketing .mk-tcard{display:flex;flex-direction:column;gap:10px;margin:0;border-left:3px solid var(--amber)} #tabMarketing .mk-tcard.ready{border-left-color:var(--green)} #tabMarketing .mk-tcard.done{border-left-color:var(--cyan)}',
+    '#tabMarketing .mk-th{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}',
+    '#tabMarketing .mk-cap{white-space:pre-wrap;font-size:13.5px;line-height:1.5;background:var(--input-bg);border-radius:10px;padding:10px 12px;max-height:220px;overflow:auto;color:var(--text)}',
+    '#tabMarketing .mk-tcard .mk-ticks.mk-ticks-row{flex-direction:row;flex-wrap:wrap;gap:4px 18px}',
+    '#tabMarketing .mk-verdict{font:11px "JetBrains Mono",monospace;letter-spacing:.5px;text-transform:uppercase;border-radius:999px;padding:3px 9px;white-space:nowrap;border:1px solid var(--line);color:var(--dim)}',
+    '#tabMarketing .v-repeat{color:var(--green);border-color:var(--green)} #tabMarketing .v-hook{color:var(--amber);border-color:var(--amber)} #tabMarketing .v-offer{color:var(--red);border-color:var(--red)}',
+    '#tabMarketing .mk-res-wrap{overflow-x:auto} #tabMarketing table.mk-res{width:100%;border-collapse:collapse;font-size:13px;min-width:860px}',
+    '#tabMarketing .mk-res th{text-align:left;font:10.5px "JetBrains Mono",monospace;text-transform:uppercase;letter-spacing:.6px;color:var(--dim);padding:6px 8px;border-bottom:1px solid var(--line)}',
+    '#tabMarketing .mk-res td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top;color:var(--text)} #tabMarketing .mk-res td .mk-wt{display:block}',
+    '#tabMarketing .mk-why{font-size:11.5px;margin-top:4px;max-width:220px} #tabMarketing .mk-ra{display:flex;flex-direction:column;gap:6px;align-items:flex-start}',
     '#tabMarketing .mk-acc{display:inline-flex;background:var(--input-bg);border:1px solid var(--line);border-radius:10px;padding:3px;margin-right:auto}',
     '#tabMarketing .mk-acc button{border:none;background:transparent;border-radius:7px;padding:7px 16px;font:13.5px "Space Grotesk",sans-serif;color:var(--dim);cursor:pointer}',
     '#tabMarketing .mk-acc button.on{background:var(--cyan);color:#06201d;font-weight:600}',
