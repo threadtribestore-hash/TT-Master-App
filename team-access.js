@@ -69,7 +69,7 @@
     if(HIDE_MONEY.indexOf(current.role) !== -1){
       rules.push(['#pipelineForecastStrip', '.kb-val', '.kanban-col-total', '.order-intel', '#kbHoverTip', '.profit-figures', '.profit-band', '.payments-total-band',
         '.payment-due-hint', '.payment-remind-badge', '.selling-price-hint', '.recalc-cost-link', '.cost-frozen-text', '#ordersViewToggle [data-view="table"]', '#exportOrdersTableBtn',
-        '#paymentReminderBanner', '.panel:has(#paymentsSummaryList)', '.kanban-column[data-status="payment"] .kanban-card-badge',
+        '#paymentReminderBanner', '.panel:has(#paymentsSummaryList)', '.kanban-column[data-status="payment"] .kanban-card-badge', '.kanban-column[data-status="settle"] .kanban-card-badge', '.settle-btn', '#kbStageMenu [data-stage="settle"]',
         'div:has(> input.p-list-price)', 'div:has(> input.p-actual-price)', 'div:has(> input.p-amount-paid)', 'div:has(> select.p-payment-mode)', 'div:has(> input.p-refund-amount)',
         'div:has(> input.p-packaging-cost)', 'div:has(> input.p-delivery-cost)', 'div:has(> input.payment-cleared-date-input)'].join(',') + '{display:none !important}');
     }

@@ -628,6 +628,18 @@
   .payment-due-hint.due-outstanding{ color: var(--amber); }
   .payment-due-hint.paid-ok{ color: var(--green); }
   .payment-due-hint.refunded{ color: var(--purple); }
+  .settle-btn{ font:600 13px 'Space Grotesk', sans-serif; color:var(--red); background:transparent; border:1px solid var(--red); border-radius:8px; padding:7px 14px; margin-left:12px; cursor:pointer; }
+  .settle-btn:hover{ background:rgba(232,97,90,.12); }
+  .settle-btn.undo{ color:var(--dim); border-color:var(--line); }
+  .settle-btn.on-card{ display:block; margin:8px 0 0 16px; }
+  .settle-box label{ display:block; font-size:12px; color:var(--dim); margin:12px 0 5px; }
+  .settle-box input{ width:100%; box-sizing:border-box; min-height:42px; }
+  .settle-h{ font-size:18px; font-weight:600; }
+  .settle-sub{ font-size:14px; line-height:1.5; margin-top:6px; }
+  .settle-full{ background:none; border:none; color:var(--cyan); font-size:13px; padding:8px 0 0; cursor:pointer; }
+  .settle-out{ font-size:13px; font-weight:600; color:var(--amber); min-height:20px; margin:12px 0; }
+  .settle-ok{ color:var(--red); border-color:var(--red); }
+  .settle-ok:disabled{ opacity:.4; cursor:not-allowed; }
   .payment-remind-badge{ font-family:'JetBrains Mono', monospace; font-size: 10px; letter-spacing: 0.5px; text-transform: uppercase; padding: 5px 10px; border-radius: 20px; white-space: nowrap; flex-shrink:0; color: var(--pink); border: 1px solid rgba(240,140,196,0.45); background: rgba(240,140,196,0.1); }
 
   .add-order-btn{ width: 100%; background: transparent; border: 1px dashed var(--cyan); color: var(--cyan); border-radius: 8px; padding: 14px; cursor: pointer; font-family:'JetBrains Mono', monospace; font-size: 12px; letter-spacing: 2px; text-transform: uppercase; margin-top: 4px; transition: all .15s; }
@@ -2195,6 +2207,7 @@
           <button class="filter-chip" data-value="in_production">In Production</button>
           <button class="filter-chip" data-value="production_done">Production Done</button>
           <button class="filter-chip" data-value="shipped">Shipped</button>
+          <button class="filter-chip" data-value="settle">Settle</button>
           <button class="filter-chip" data-value="delivered">Delivered</button>
           <button class="filter-chip" data-value="returned">Returned</button>
           <button class="filter-chip" data-value="lost">Lost</button>
@@ -3062,16 +3075,18 @@ let collapsedOrderSections = { lost: true, cancelled: true };
 let expandedBoardOrders = {};
 // Same pipeline order used by the Table view's status sort, reused here so both
 // views agree on where each status sits.
-const ORDER_SECTION_SEQUENCE = ['quoted', 'booked', 'in_production', 'production_done', 'shipped', 'delivered', 'returned', 'cancelled', 'lost'];
+const ORDER_SECTION_SEQUENCE = ['quoted', 'booked', 'in_production', 'production_done', 'shipped', 'settle', 'delivered', 'returned', 'cancelled', 'lost'];
 // "Shipped" is a board column, not a stored status: an order that is Production Done and
 // has a dispatch date (shippedDate) sits there, as the Buyer app and Control Room read it.
-function boardStatus(order){ return order.status === 'production_done' && order.shippedDate ? 'shipped' : order.status; }
+// "Settle" isn't stored either: a shipped or delivered order whose payment is 3+ months old.
+function boardStatus(order){ if(orderInSettle(order)) return 'settle'; return order.status === 'production_done' && order.shippedDate ? 'shipped' : order.status; }
 function orderSectionColorVar(status){
   if(status === 'quoted') return 'var(--purple)';
   if(status === 'booked') return 'var(--amber)';
   if(status === 'in_production') return 'var(--green)';
   if(status === 'production_done') return 'var(--cyan)';
   if(status === 'shipped') return 'var(--pink)';
+  if(status === 'settle') return 'var(--red)';
   if(status === 'delivered') return 'var(--purple)';
   if(status === 'cancelled') return 'var(--red)';
   if(status === 'returned') return 'var(--amber)';
@@ -3778,6 +3793,7 @@ function cloneOrder(orderId){
   copy.amountPaid = 0;
   copy.refundAmount = 0;
   copy.paymentClearedDate = '';
+  delete copy.settlement;
   delete copy._consumedGrams;
   // Dispatch, payment-chasing and automation marks belong to the original's delivery.
   copy.shippedDate = '';
@@ -4028,6 +4044,7 @@ function statusLabel(status){
   if(status === 'in_production') return 'In Production';
   if(status === 'production_done') return 'Production Done';
   if(status === 'shipped') return 'Shipped';
+  if(status === 'settle') return 'Settle';
   return 'Delivered';
 }
 // "Complete" for every purpose that used to key off the old single 'done' status
@@ -4192,6 +4209,7 @@ function cyclePaymentStatus(orderId){
   const idx = PAYMENT_SEQUENCE.indexOf(order.paymentStatus || 'unpaid');
   const next = PAYMENT_SEQUENCE[(idx + 1) % PAYMENT_SEQUENCE.length];
   order.paymentStatus = next;
+  delete order.settlement;
   if(next === 'paid'){
     order.amountPaid = orderTotals(order).grandTotal;
     // Auto-fill today's date if it wasn't already set by hand (the field stays
@@ -4729,7 +4747,93 @@ function orderNeedsDelivery(order){
 function orderAmountDue(order){
   const t = orderTotals(order);
   if(t.grandTotal <= 0) return 0;
-  return Math.max(0, Math.round((t.grandTotal - (order.amountPaid || 0)) * 100) / 100);
+  return Math.max(0, Math.round((t.grandTotal - (order.amountPaid || 0) - orderWrittenOff(order)) * 100) / 100);
+}
+
+// ---------- SETTLE: payments 3+ months old ----------
+// Counted from delivery, else dispatch, else the order date. Settling records what was
+// finally received and writes off the rest, so the order stops showing as owed. It's kept
+// on the order as `settlement` (with the values from before, for Undo) and the order reads
+// as Paid everywhere, while amountPaid stays the money actually received.
+const SETTLE_AFTER_MONTHS = 3;
+function orderWrittenOff(order){ return (order.paymentStatus === 'paid' && order.settlement && +order.settlement.writtenOff) || 0; }
+function orderPaymentSince(order){ return String(order.deliveryDate || order.shippedDate || orderEffectiveDate(order) || '').slice(0, 10); }
+function orderCanSettle(order){
+  if(!orderCountsAsSale(order) || !orderOwesMoney(order)) return false;
+  const since = orderPaymentSince(order); if(!since) return false;
+  const d = new Date(since + 'T00:00:00'); if(isNaN(d.getTime())) return false;
+  d.setMonth(d.getMonth() + SETTLE_AFTER_MONTHS);
+  return isoLocal(d) <= isoLocal();
+}
+// Orders still being made keep their place in the queue; they get the button in the pop-up only.
+function orderInSettle(order){
+  return (order.status === 'delivered' || (order.status === 'production_done' && !!order.shippedDate)) && orderCanSettle(order);
+}
+function settleRupees(n){ return '\u20b9' + (Math.round((+n || 0) * 100) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 }); }
+function closeSettleDialog(){ const el = document.getElementById('settleOverlay'); if(el) el.remove(); }
+function openSettleDialog(orderId){
+  const order = state.orders.find(function(o){ return o.id === orderId; });
+  if(!order || !orderCanSettle(order)) return;
+  closeSettleDialog();
+  const due = orderAmountDue(order), el = document.createElement('div');
+  el.id = 'settleOverlay'; el.className = 'modal-overlay'; el.style.zIndex = 3100;
+  el.innerHTML = '<div class="modal-box settle-box" role="dialog" aria-label="Settle payment">' +
+    '<div class="settle-h">Settle ' + escapeHtml(order.displayId || 'order') + '</div>' +
+    '<div class="settle-sub">' + escapeHtml(order.clientName || order.name || '') + ' owes <b>' + settleRupees(due) + '</b>, pending since ' + escapeHtml(formatDateDisplay(orderPaymentSince(order))) + '.</div>' +
+    '<label for="settleAmt">Amount received now (\u20b9)</label><input type="number" id="settleAmt" min="0" step="0.01" inputmode="decimal" placeholder="Enter 0 if nothing was received">' +
+    '<button type="button" class="settle-full">Full amount received</button>' +
+    '<label for="settleDate">Date</label><input type="date" id="settleDate" value="' + isoLocal() + '">' +
+    '<label for="settleNote">Note (optional)</label><input type="text" id="settleNote" maxlength="200" placeholder="e.g. Agreed on call">' +
+    '<div class="settle-out" aria-live="polite"></div>' +
+    '<div class="modal-actions"><button type="button" class="modal-btn settle-cancel">Cancel</button><button type="button" class="modal-btn settle-ok" disabled>Settle</button></div></div>';
+  document.body.appendChild(el);
+  const amt = el.querySelector('#settleAmt'), out = el.querySelector('.settle-out'), ok = el.querySelector('.settle-ok');
+  function refresh(){
+    const v = parseFloat(amt.value), bad = isNaN(v) || v < 0 || v > due + 0.005;
+    ok.disabled = bad;
+    out.textContent = amt.value === '' ? '' : bad ? 'Enter an amount from 0 to ' + settleRupees(due) + '.' :
+      due - v > 0.005 ? settleRupees(due - v) + ' will be written off.' : 'Paid in full. Nothing is written off.';
+  }
+  amt.addEventListener('input', refresh);
+  el.querySelector('.settle-full').addEventListener('click', function(){ amt.value = due; refresh(); });
+  el.querySelector('.settle-cancel').addEventListener('click', closeSettleDialog);
+  el.addEventListener('click', function(e){ if(e.target === el) closeSettleDialog(); });
+  el.addEventListener('keydown', function(e){ if(e.key === 'Escape'){ e.stopPropagation(); closeSettleDialog(); } });
+  ok.addEventListener('click', function(){
+    if(ok.disabled) return;
+    const v = parseFloat(amt.value), date = el.querySelector('#settleDate').value || isoLocal(), note = el.querySelector('#settleNote').value.trim();
+    closeSettleDialog(); settleOrder(orderId, v, date, note);
+  });
+  amt.focus();
+}
+function settleOrder(orderId, received, date, note){
+  const order = state.orders.find(function(o){ return o.id === orderId; });
+  if(!order || !orderCanSettle(order)) return;
+  const due = orderAmountDue(order), cents = function(n){ return Math.round(n * 100) / 100; };
+  received = Math.max(0, Math.min(due, cents(+received || 0)));
+  const off = cents(due - received), id = newId();
+  order.settlement = { id: id, date: date, received: received, writtenOff: off, note: note || '', by: (typeof cloud !== 'undefined' && cloud && cloud.email) || '',
+    before: { paymentStatus: order.paymentStatus || 'unpaid', amountPaid: order.amountPaid || 0, paymentClearedDate: order.paymentClearedDate || '' } };
+  order.amountPaid = cents((order.amountPaid || 0) + received);
+  order.paymentStatus = 'paid';
+  // The cleared date counts as money coming in, so it's only set when some did.
+  order.paymentClearedDate = received > 0 ? date : '';
+  if(received > 0) order.paymentLog = (order.paymentLog || []).concat([{ date: date, amount: received, via: 'settle', settlementId: id }]);
+  renderOrders(); scheduleSave();
+  showToast(off > 0 ? 'Settled. ' + settleRupees(off) + ' written off' : 'Settled in full');
+}
+function undoSettlement(orderId){
+  const order = state.orders.find(function(o){ return o.id === orderId; }), st = order && order.settlement;
+  if(!st) return;
+  showConfirmModal('Undo this settlement? ' + settleRupees(st.received + st.writtenOff) + ' will show as owed again.', function(){
+    const b = st.before || {};
+    order.paymentStatus = b.paymentStatus || 'unpaid';
+    order.amountPaid = b.amountPaid || 0;
+    order.paymentClearedDate = b.paymentClearedDate || '';
+    order.paymentLog = (order.paymentLog || []).filter(function(p){ return p.settlementId !== st.id; });
+    delete order.settlement;
+    renderOrders(); scheduleSave();
+  }, 'Undo settlement');
 }
 
 // True once an order has actually been delivered (delivery date set and in the past),
@@ -4759,7 +4863,11 @@ function updatePaymentHint(orderId){
     const t = orderTotals(order);
     const paid = order.amountPaid || 0;
     const due = Math.round((t.grandTotal - paid) * 100) / 100;
-    if(order.paymentStatus === 'refunded'){
+    const settled = order.paymentStatus === 'paid' && order.settlement;
+    if(settled){
+      hintEl.textContent = 'Settled on ' + formatDateDisplay(settled.date) + ' \u00b7 ' + settleRupees(settled.received) + ' received' + (settled.writtenOff > 0 ? ' \u00b7 ' + settleRupees(settled.writtenOff) + ' written off' : '') + (settled.note ? ' \u00b7 ' + settled.note : '');
+      hintEl.className = 'payment-due-hint paid-ok';
+    } else if(order.paymentStatus === 'refunded'){
       hintEl.textContent = '\u21a9 \u20b9' + (order.refundAmount || 0).toFixed(2) + ' refunded to client';
       hintEl.className = 'payment-due-hint refunded';
     } else if(t.grandTotal <= 0){
@@ -4771,6 +4879,13 @@ function updatePaymentHint(orderId){
     } else {
       hintEl.textContent = '\u20b9' + due.toFixed(2) + ' due of \u20b9' + t.grandTotal.toFixed(2);
       hintEl.className = 'payment-due-hint due-outstanding';
+    }
+    if(settled || orderCanSettle(order)){
+      const sb = document.createElement('button');
+      sb.type = 'button'; sb.className = 'settle-btn' + (settled ? ' undo' : '');
+      sb.textContent = settled ? 'Undo' : 'Settle';
+      sb.addEventListener('click', function(){ (settled ? undoSettlement : openSettleDialog)(order.id); });
+      hintEl.appendChild(sb);
     }
   }
   const badgeEl = document.getElementById('paybadge-' + orderId);
@@ -5656,7 +5771,7 @@ function boardCardUrgency(order){
 
 // Board lanes. Fewer than the stored statuses: Ready to ship is Production Done with no
 // dispatch date, Shipped is Production Done with one, Payment pending is a delivered order
-// that still owes money, and Cancelled + Lost share one folded Closed lane.
+// that still owes money, Settle is one owing for 3+ months, and Cancelled + Lost share one folded Closed lane.
 const BOARD_LANES = [
   { key: 'quoted', label: 'Quotes', color: 'var(--purple)' },
   { key: 'booked', label: 'To make', color: 'var(--amber)' },
@@ -5664,6 +5779,7 @@ const BOARD_LANES = [
   { key: 'ready', label: 'Ready to ship', color: 'var(--cyan)' },
   { key: 'shipped', label: 'Shipped', color: 'var(--amber)' },
   { key: 'payment', label: 'Payment pending', color: 'var(--pink)' },
+  { key: 'settle', label: 'Settle', color: 'var(--red)' },
   { key: 'delivered', label: 'Delivered', color: 'var(--dim)' },
   { key: 'closed', label: 'Closed', color: 'var(--red)' }
 ];
@@ -5672,6 +5788,7 @@ function orderOwesMoney(order){
   return ps !== 'paid' && ps !== 'refunded' && orderAmountDue(order) > 0;
 }
 function boardLane(order){
+  if(orderInSettle(order)) return 'settle';
   if(order.status === 'production_done') return order.shippedDate ? 'shipped' : 'ready';
   if(order.status === 'delivered') return orderOwesMoney(order) ? 'payment' : 'delivered';
   if(order.status === 'cancelled' || order.status === 'lost' || order.status === 'returned') return 'closed';
@@ -5687,6 +5804,10 @@ function boardMoney(n){
 // The one thing worth saying on a card, most urgent first. Everything else is in the
 // hover details and the order pop-up.
 function boardCardAlert(order){
+  if(boardLane(order) === 'settle'){
+    const d = Math.floor((Date.now() - new Date(orderPaymentSince(order) + 'T00:00:00').getTime()) / 86400000);
+    return { badgeCls: 'overdue', text: settleRupees(Math.round(orderAmountDue(order))) + ' due \u00b7 ' + d + ' days' };
+  }
   if(boardLane(order) === 'payment'){
     const days = typeof daysSinceDelivery === 'function' ? daysSinceDelivery(order) : null;
     return { badgeCls: orderNeedsPaymentReminder(order) ? 'overdue' : 'soon',
@@ -5743,10 +5864,12 @@ function buildKanbanCard(order, index){
     '</div>' +
     ((sub || loud) ? '<div class="kanban-card-client">' + escapeHtml(sub) +
       (loud ? ' <span class="kanban-card-priority priority-' + order.priority + '">' + priorityLabel(order.priority) + '</span>' : '') + '</div>' : '') +
-    (alert ? '<div class="kanban-card-badge ' + alert.badgeCls + '">' + alert.text + '</div>' : '');
+    (alert ? '<div class="kanban-card-badge ' + alert.badgeCls + '">' + alert.text + '</div>' : '') +
+    (boardLane(order) === 'settle' ? '<button type="button" class="settle-btn on-card">Settle</button>' : '');
   card.appendChild(compact);
 
   compact.addEventListener('click', function(e){
+    if(e.target.closest('.settle-btn')){ e.stopPropagation(); openSettleDialog(order.id); return; }
     if(e.target.closest('.kb-stage')){ e.stopPropagation(); openBoardStageMenu(order.id, e.target.closest('.kb-stage')); return; }
     openOrderDetailModal(order.id, index);
   });
@@ -5807,7 +5930,8 @@ function boardStageOptions(order){
   const lane = boardLane(order), opts = [];
   if(order.status === 'quoted' || order.status === 'lost') opts.push(['quoted', 'Quote']);
   opts.push(['booked', 'To make'], ['in_production', 'Printing'], ['production_done', 'Made · not shipped'], ['shipped', 'Shipped'], ['delivered', 'Delivered']);
-  if(lane === 'payment') opts.push(['paid', 'Payment received in full']);
+  if(lane === 'payment' || (lane === 'settle' && order.status === 'delivered')) opts.push(['paid', 'Payment received in full']);
+  if(lane === 'settle') opts.push(['settle', 'Settle\u2026']);
   if(order.status === 'quoted' || order.status === 'lost') opts.push(['lost', 'Lost']);
   else {
     // Returned: the goods came back after dispatch. Before dispatch it's a cancellation.
@@ -5861,6 +5985,7 @@ function markOrderPaidFromBoard(order){
 // One entry point for the stage menu and lane drops.
 function moveOrderToStage(orderId, stage){
   const order = state.orders.find(function(o){ return o.id === orderId; }); if(!order) return;
+  if(stage === 'settle'){ openSettleDialog(orderId); return; }
   if(stage === 'paid'){
     if(order.status !== 'delivered') setOrderStatusDirect(orderId, 'delivered');
     if(order.status === 'delivered' && orderOwesMoney(order)) markOrderPaidFromBoard(order);
@@ -5874,7 +5999,9 @@ function dropOrderOnLane(orderId, lane){
   if(from === lane) return;
   if(lane === 'ready'){ setOrderStatusDirect(orderId, 'production_done'); return; }
   if(lane === 'closed'){ setOrderStatusDirect(orderId, order.status === 'quoted' ? 'lost' : (order.status === 'delivered' || order.shippedDate) ? 'returned' : 'cancelled'); return; }
+  if(lane === 'settle'){ showToast(orderOwesMoney(order) ? 'Orders move to Settle by themselves once payment is 3 months old.' : 'Nothing is owed on this order.'); return; }
   if(lane === 'payment'){
+    if(from === 'settle' && order.status === 'delivered'){ showToast('This payment is over 3 months old, so it stays in Settle.'); return; }
     if(order.status === 'delivered'){ showToast('This order is already paid. Change its payment in the order.'); return; }
     setOrderStatusDirect(orderId, 'delivered');
     if(order.status === 'delivered' && !orderOwesMoney(order)) showToast('Delivered. Nothing is owed on it, so it sits in Delivered.');
@@ -5970,7 +6097,7 @@ function renderOrdersBoard(visible){
     const group = buckets[status] || [];
     const groupValue = group.reduce(function(sum, x){
       const t = orderTotals(x.order);
-      return sum + (status === 'payment' ? orderAmountDue(x.order) : (t.grandTotal || t.orderValue));
+      return sum + (status === 'payment' || status === 'settle' ? orderAmountDue(x.order) : (t.grandTotal || t.orderValue));
     }, 0);
 
     const col = document.createElement('div');
@@ -5985,7 +6112,7 @@ function renderOrdersBoard(visible){
       '<span class="kanban-col-dot" style="background:' + lane.color + ';"></span>' +
       '<span class="kanban-col-title">' + lane.label + '</span>' +
       '<span class="kanban-col-count">' + group.length + '</span>' +
-      (group.length && status !== 'closed' ? '<span class="kanban-col-total" title="' + (status === 'payment' ? 'Still to collect' : 'Total value') + '">' + boardMoney(groupValue) + (status === 'payment' ? ' due' : '') + '</span>' : '') +
+      (group.length && status !== 'closed' ? '<span class="kanban-col-total" title="' + (status === 'payment' || status === 'settle' ? 'Still to collect' : 'Total value') + '">' + boardMoney(groupValue) + (status === 'payment' || status === 'settle' ? ' due' : '') + '</span>' : '') +
       (status === 'closed' ? '<span class="kb-fold" title="' + (folded ? 'Show cancelled, returned and lost orders' : 'Fold away') + '">' + (folded ? '›' : '‹') + '</span>' : '');
     if(status === 'closed'){
       header.style.cursor = 'pointer';
@@ -6016,7 +6143,7 @@ function renderOrdersBoard(visible){
     } else if(group.length === 0){
       const empty = document.createElement('div');
       empty.className = 'kanban-column-empty';
-      empty.textContent = status === 'payment' ? 'Nothing to collect' : 'No orders';
+      empty.textContent = status === 'payment' ? 'Nothing to collect' : status === 'settle' ? 'No payments over 3 months old' : 'No orders';
       body.appendChild(empty);
     } else {
       group.forEach(function(x, i){
@@ -12707,7 +12834,7 @@ function getClientPaymentRate(clientId){
     if(o.clientId !== clientId) return;
     if(o.status === 'delivered' || isOrderComplete(o.status)){
       delivered++;
-      if(o.paymentStatus === 'paid') paid++;
+      if(o.paymentStatus === 'paid' && !orderWrittenOff(o)) paid++;
     }
   });
   if(delivered === 0) return null;
@@ -14068,11 +14195,13 @@ function generateInvoice(orderId, opts){
   // is judged against the GST-inclusive grand total, so it stays correct once a GST rate
   // is actually set — at 0% (the default) grandTotal is identical to orderValue.
   const amountPaid = order.amountPaid || 0;
-  const amountDue = Math.max(0, Math.round((t.grandTotal - amountPaid) * 100) / 100);
+  const amountDue = Math.max(0, Math.round((t.grandTotal - amountPaid - orderWrittenOff(order)) * 100) / 100);
   const modeSuffix = (order.paymentMode || '').trim() ? (' via ' + escapeHtml(order.paymentMode.trim())) : '';
   let paymentStatusLine;
   if(quote){
     paymentStatusLine = 'Prices valid until ' + formatDateDisplay(validUntil) + '. Production starts once the order is confirmed.';
+  } else if(orderWrittenOff(order) > 0){
+    paymentStatusLine = 'Settled on ' + formatDateDisplay(order.settlement.date) + ' \u2014 \u20b9' + amountPaid.toFixed(2) + ' received. Nothing further due.';
   } else if((order.paymentStatus || 'unpaid') === 'paid'){
     paymentStatusLine = 'Paid in full' + modeSuffix + (order.paymentClearedDate ? ' on ' + formatDateDisplay(order.paymentClearedDate) : '') + '.';
   } else if(order.paymentStatus === 'partial'){
@@ -18063,7 +18192,7 @@ setInterval(renderDeliveryReminderBanner, 30 * 60 * 1000);
 </script>
 <script src="buyers-admin.js?v=31"></script>
 <script src="partner-planning.js?v=4"></script>
-<script src="team-access.js?v=3"></script>
+<script src="team-access.js?v=4"></script>
 <script src="team-flow.js?v=3"></script>
 <script src="team-ops.js?v=3"></script>
 <script src="control-room.js?v=18"></script>
