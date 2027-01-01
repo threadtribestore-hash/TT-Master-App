@@ -131,6 +131,15 @@
     if(r.error){ showNoticeModal('Couldn’t save: ' + r.error.message); return false; }
     return true;
   }
+  // Several posts in one write, so a plan or a swap is saved whole or not at all.
+  async function saveMany(list){
+    const was = X.docs.slice(), now = new Date().toISOString();
+    list.forEach(function(d){ const row = { id: d.id, kind: 'piece', data: d, updated_at: now }, i = X.docs.findIndex(function(x){ return x.id === d.id; }); if(i === -1) X.docs.push(row); else X.docs[i] = row; });
+    if(X.local){ state.mktLocal = X.docs; scheduleSave(); return true; }
+    const r = await cloud.sb.from('mkt_docs').upsert(list.map(function(d){ return { id: d.id, kind: 'piece', data: d }; }));
+    if(r.error){ X.docs = was; showNoticeModal('Couldn’t save: ' + r.error.message); return false; }
+    return true;
+  }
   async function remove(id){
     X.docs = X.docs.filter(function(d){ return d.id !== id; });
     if(X.local){ state.mktLocal = X.docs; scheduleSave(); return; }
@@ -412,6 +421,90 @@
     return out.filter(function(i){ return !dis[i.id]; });
   }
 
+  // ---------- the quarter's reels (Daily) ----------
+  // The words live in marketing-plan.js. Posts made from it carry plan (which quarter) and slot (which type of reel).
+  const PLAN = window.TT_REEL_PLAN || null;
+  const TAGS = '#fidgetclicker #stallbusiness #threadtribe';
+  function planTag(){ const p = pieces('daily').find(function(x){ return x.campaignId && x.stage === 'idea' && /STALL/.test(x.cta || ''); }); return p ? p.campaignId : ''; }
+  function fromRow(r, id){
+    const line = r[5] ? r[5] + (r[6] === 'NAME' ? '\n\nprinted to order, made in India.\n\nDM \'NAME\' to order.\n\n' : '\n\nMOQ is 100, mix any designs. printed to order, made in India.\n\nDM \'' + r[6] + '\' for the catalog.\n\n') + TAGS : '';
+    return { id: id, account: PLAN.account, title: r[2], hook: r[3], shootSetup: r[4], caption: line, cta: 'DM ' + r[6], notes: r[7] || '', format: 'Reel', voice: 'Brand',
+      phase: r[1] === 'order' ? 'conversion' : r[1] === 'range' ? 'awareness' : 'engagement', created: today(), campaignId: planTag() };
+  }
+  function weekOf(i){ return addDays(PLAN.start, 7 * i); }
+  // A planned post is ready to film. The first week is filmed on its own Monday and edited on the Tuesday.
+  function placed(d, type, day, shootBy, editBy){
+    return Object.assign({}, d, { stage: 'shoot', plan: PLAN.id, slot: type, postAt: day + 'T' + PLAN.time, shootBy: shootBy, editBy: editBy, replacedOn: '', ready: Object.assign(ready(d), { caption: !!String(d.caption || '').trim(), approved: false }) });
+  }
+  function planPosts(){
+    const out = [];
+    PLAN.weeks.forEach(function(w, i){
+      const mon = weekOf(i);
+      w.posts.forEach(function(r){
+        const own = r[2] && r[2].use, have = own ? byId(own) : null;
+        if(have && (have.stage !== 'idea' || have.postAt)) return;   // already being made, or dated by hand
+        const d = have || (own ? { id: 'rp_' + PLAN.id + '_' + r[0], account: PLAN.account, title: r[3], format: 'Reel', voice: 'Brand', phase: 'engagement', created: today() } : fromRow(r, 'rp_' + PLAN.id + '_' + r[0]));
+        out.push(placed(d, r[1], addDays(mon, PLAN.types[r[1]].day), i ? addDays(mon, PLAN.shoot) : mon, i ? addDays(mon, PLAN.edit) : addDays(mon, 1)));
+      });
+    });
+    return out;
+  }
+  function planned(){ return PLAN ? pieces(PLAN.account).filter(function(p){ return p.plan === PLAN.id; }) : []; }
+  function canReplace(p){ return !!PLAN && accOf(p) === PLAN.account && !!p.postAt && ['idea', 'script', 'shoot'].indexOf(p.stage) !== -1 && !p.videoUrl && !ready(p).footage; }
+  function replaceBtn(p){ return canReplace(p) ? '<button class="mk-play mk-swap" data-mk="swap" data-id="' + esc(p.id) + '">↻ Replace idea</button>' : ''; }
+  // Ideas not used yet: the same type first, then the undated ones in the pipeline, then the other types.
+  function spares(type){
+    const own = PLAN.spares.map(function(r){ return { type: r[1], d: fromRow(r, 'rs_' + PLAN.id + '_' + r[0]) }; }).filter(function(x){ return !byId(x.d.id); });
+    const inPlan = {}; if(!planned().length) PLAN.weeks.forEach(function(w){ w.posts.forEach(function(r){ if(r[2].use) inPlan[r[2].use] = 1; }); });
+    const loose = pieces(PLAN.account).filter(function(p){ return p.stage === 'idea' && !p.postAt && !p.replacedOn && p.hook && !inPlan[p.id]; }).map(function(p){ return { type: 'range', d: p }; });
+    const all = own.concat(loose);
+    return all.filter(function(x){ return x.type === type; }).concat(all.filter(function(x){ return x.type !== type; }));
+  }
+  function swapIdea(p){
+    const type = p.slot || 'range', list = spares(type); let at = 0;
+    if(!list.length){ showNoticeModal('No spare ideas left. Open the post and write your own.'); return; }
+    function body(){
+      return '<p class="mk-dim">Now, on ' + esc(fmt(p.postAt)) + ': <b>' + esc(p.title || 'Untitled') + '</b></p>' + list.slice(at, at + 3).map(function(x, i){
+        return '<label class="mk-pick"><input type="radio" name="pick" value="' + (at + i) + '"' + (i ? '' : ' checked') + '><span><b>' + esc(x.d.title) + '</b><i>“' + esc(x.d.hook) + '”</i><small>' + esc(PLAN.types[x.type].name) + ' · ' + esc(x.d.shootSetup || '') + '</small></span></label>'; }).join('') +
+        '<p class="mk-dim">The new idea takes this date and its deadlines. The old one goes back to Ideas in the Pipeline.</p>';
+    }
+    openModal('Replace idea', body(), async function(){
+      const el = modal.querySelector('[name=pick]:checked'); if(!el) return false;
+      const cur = byId(p.id);
+      if(!cur || !canReplace(cur)){ showNoticeModal('This reel has moved on since you opened it, so it wasn’t replaced.'); return; }
+      const next = Object.assign(placed(list[+el.value].d, type, dayOf(cur.postAt), cur.shootBy || '', cur.editBy || ''), { postAt: cur.postAt, plan: cur.plan || '' });
+      const old = Object.assign({}, cur, { stage: 'idea', postAt: '', shootBy: '', editBy: '', plan: '', replacedOn: today() });
+      if(!await saveMany([next, old])) return false;
+      showToast('Idea replaced');
+    }, list.length > 3 ? '<button class="mk-btn" data-mkm="more">Show 3 more</button>' : '', { save: 'Use this idea', more: function(){ at = at + 3 >= list.length ? 0 : at + 3; return body(); } });
+  }
+  async function addPlan(){
+    const t = today(), list = planPosts().filter(function(p){ return dayOf(p.postAt) >= t; });
+    if(planned().length || !list.length) return;
+    if(await saveMany(list)) showToast(list.length + ' reels added to the calendar');
+    render();
+  }
+  function quarterHtml(){
+    if(!PLAN) return '';
+    const live = planned(), isLive = live.length > 0, t = today(), ps = isLive ? pieces(PLAN.account).filter(function(p){ return p.postAt && !(p.stage === 'idea' && !p.plan); }) : planPosts().filter(function(p){ return dayOf(p.postAt) >= t; });
+    const filmed = live.filter(function(p){ return p.stage === 'posted' || p.videoUrl || ready(p).footage; }).length, posted = live.filter(function(p){ return p.stage === 'posted'; }).length;
+    let h = '<div class="panel"><div class="mk-q-h"><div><b>' + esc(PLAN.name) + '</b><div class="mk-dim">' + (isLive ? live.length + ' reels planned · ' + filmed + ' filmed · ' + posted + ' posted' : ps.length + ' reels ready to add. Nothing is on the calendar yet.') + '</div></div>' +
+      (isLive ? '' : ps.length ? '<button class="mk-btn primary" data-mk="plan-add">Add ' + ps.length + ' reels to the calendar</button>' : '') + '</div>' +
+      '<div class="mk-q-types">' + Object.keys(PLAN.types).map(function(k){ const y = PLAN.types[k]; return '<div><b>' + ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][y.day] + ' · ' + esc(y.name) + '</b><span class="mk-dim">' + esc(y.why) + '</span></div>'; }).join('') + '</div>' +
+      '<p class="mk-dim">Making them: film next week’s reels together on Tuesday, edit by Thursday, approve on Saturday.</p></div>';
+    PLAN.weeks.forEach(function(w, i){
+      const mon = weekOf(i), end = addDays(mon, 7), list = ps.filter(function(p){ const d = dayOf(p.postAt); return d >= mon && d < end; }).sort(function(a, b){ return a.postAt.localeCompare(b.postAt); });
+      const now = t >= mon && t < end;
+      h += '<section class="mk-q-w' + (now ? ' now' : '') + '"><div class="mk-q-wh"><b>' + esc(w.theme) + '</b><span class="mk-dim">' + fmt(mon) + ' – ' + fmt(addDays(mon, 6)) + ' · film by ' + fmt(i ? addDays(mon, PLAN.shoot) : mon) + '</span></div><div class="mk-q-row">' +
+        (list.length ? list.map(function(p){
+          const y = PLAN.types[p.slot];
+          return '<div class="mk-wc st-' + p.stage + (isReady(p) ? ' ready' : '') + '"><' + (isLive ? 'button data-mk="edit-piece" data-id="' + esc(p.id) + '"' : 'div') + ' class="mk-wt"><span class="mk-dim">' + esc(fmt(p.postAt)) + (y ? ' · ' + esc(y.name) : '') + '</span><b>' + esc(p.title || 'Untitled') + '</b>' + (p.hook ? '<span class="mk-dim">“' + esc(p.hook) + '”</span>' : '') + '</' + (isLive ? 'button' : 'div') + '>' +
+            (isLive ? playBtn(p) + (replaceBtn(p) || '<span class="mk-dim">' + esc(p.stage === 'shoot' && ready(p).footage ? 'Filmed' : label(STAGES, p.stage)) + '</span>') : '') + '</div>';
+        }).join('') : '<p class="mk-dim">No reels this week.</p>') + '</div></section>';
+    });
+    return h;
+  }
+
   // ---------- campaign templates ----------
   function templates(){
     const custom = kind('template');
@@ -510,7 +603,7 @@
       '<div class="mk-actions"><button class="mk-btn" data-mk="log-enq">+ Log enquiry</button><button class="mk-btn" data-mk="new-piece">+ Post</button><button class="mk-btn primary" data-mk="new-camp">+ Campaign</button></div></div>';
     if(X.missing) h += '<div class="mk-note warn">Marketing isn’t set up in the cloud yet. Run <b>marketing_setup.sql</b> (in ~/PrintFarm/tt-bridge) in Supabase → SQL Editor, then reopen this tab.</div>';
     else if(X.local) h += '<div class="mk-note">Not signed in to cloud sync: marketing data is kept on this device only and isn’t shared with your team.</div>';
-    return h + '<div class="mk-tabs">' + chip('overview', 'Overview') + chip('today', 'Today') + chip('week', 'Next week') + chip('results', 'Results') + chip('calendar', 'Calendar') + chip('pipeline', 'Pipeline') + chip('campaigns', 'Campaigns') + chip('assets', 'Assets') + chip('ideas', 'Ideas') + chip('settings', 'Settings') + '</div>';
+    return h + '<div class="mk-tabs">' + chip('overview', 'Overview') + chip('today', 'Today') + chip('week', 'Next week') + (PLAN && V.account === PLAN.account ? chip('quarter', 'Quarter') : '') + chip('results', 'Results') + chip('calendar', 'Calendar') + chip('pipeline', 'Pipeline') + chip('campaigns', 'Campaigns') + chip('assets', 'Assets') + chip('ideas', 'Ideas') + chip('settings', 'Settings') + '</div>';
   }
   function trend(cur, was){ if(was == null) return ''; const d = cur - was; return '<span class="mk-trend ' + (d > 0 ? 'up' : d < 0 ? 'down' : '') + '">' + (d > 0 ? '▲ ' : d < 0 ? '▼ ' : '') + (d === 0 ? 'same as' : Math.abs(d) + (d > 0 ? ' more than' : ' fewer than')) + ' last ' + '</span>'; }
   function overviewHtml(){
@@ -561,7 +654,7 @@
   function weekCard(p){
     const c = campaign(p.campaignId), r = ready(p), time = String(p.postAt || '').slice(11, 16), done = p.stage === 'posted';
     return '<div class="mk-wc st-' + p.stage + (!done && isReady(p) ? ' ready' : '') + '" style="border-left-color:' + campColour(c) + '"><button class="mk-wt" data-mk="edit-piece" data-id="' + esc(p.id) + '"><b>' + esc(p.title || 'Untitled') + '</b>' +
-      '<span class="mk-dim">' + esc([time, p.format, label(STAGES, p.stage)].filter(Boolean).join(' · ')) + '</span></button>' + playBtn(p) +
+      '<span class="mk-dim">' + esc([time, p.format, label(STAGES, p.stage)].filter(Boolean).join(' · ')) + '</span></button>' + playBtn(p) + replaceBtn(p) +
       (done ? '' : '<div class="mk-ticks">' + READY.map(function(k){ return '<label class="mk-tick"><input type="checkbox" data-mk-tick="' + k[0] + '" data-id="' + esc(p.id) + '"' + (r[k[0]] ? ' checked' : '') + '> ' + k[1] + '</label>'; }).join('') + '</div>' +
         (r.approved && r.approvedAt ? '<span class="mk-dim">Approved ' + fmt(r.approvedAt) + (r.approvedBy ? ' by ' + esc(r.approvedBy.split('@')[0]) : '') + '</span>' : '') +
         (p.stage === 'scheduled' && !isReady(p) ? '<span class="mk-bad">Scheduled but not ready</span>' : '')) + '</div>';
@@ -598,7 +691,7 @@
         const c = campaign(p.campaignId), late = p.postAt && dayOf(p.postAt) < today() && ['scheduled', 'posted'].indexOf(p.stage) === -1 && p.stage !== 'idea';
         return '<div class="mk-card" data-mk="edit-piece" data-id="' + p.id + '" style="border-left-color:' + campColour(c) + '"><b>' + esc(p.title || 'Untitled') + '</b>' +
           '<span class="' + (late ? 'mk-bad' : 'mk-dim') + '">' + (p.postAt ? fmt(p.postAt) : 'no date') + ' · ' + esc(p.format || '') + ' · ' + esc(p.voice || '') + '</span>' +
-          (c ? '<span class="mk-dim">' + esc(c.name) + '</span>' : '') + (p.videoUrl ? '<div>' + playBtn(p) + '</div>' : '') + '</div>';
+          (c ? '<span class="mk-dim">' + esc(c.name) + '</span>' : '') + (p.replacedOn && p.stage === 'idea' ? '<span class="mk-dim">Replaced ' + fmt(p.replacedOn) + '</span>' : '') + (p.videoUrl ? '<div>' + playBtn(p) + '</div>' : '') + '</div>';
       }).join('') + (st[0] === 'idea' ? '<button class="mk-add" data-mk="new-piece">+ Idea</button>' : '') + '</div>';
     }).join('') + '</div>';
   }
@@ -679,7 +772,8 @@
   function render(){
     const root = document.getElementById('marketingRoot'); if(!root) return;
     if(!X.loaded){ root.innerHTML = '<p class="mk-dim">Loading…</p>'; load().then(render); return; }
-    const body = V.view === 'today' ? todayHtml() : V.view === 'results' ? resultsHtml() : V.view === 'week' ? weekHtml() : V.view === 'calendar' ? calendarHtml() : V.view === 'pipeline' ? pipelineHtml() : V.view === 'campaigns' ? campaignsHtml() :
+    if(V.view === 'quarter' && !(PLAN && V.account === PLAN.account)) V.view = 'week';
+    const body = V.view === 'quarter' ? quarterHtml() : V.view === 'today' ? todayHtml() : V.view === 'results' ? resultsHtml() : V.view === 'week' ? weekHtml() : V.view === 'calendar' ? calendarHtml() : V.view === 'pipeline' ? pipelineHtml() : V.view === 'campaigns' ? campaignsHtml() :
       V.view === 'assets' ? assetsHtml() : V.view === 'ideas' ? ideasHtml() : V.view === 'settings' ? settingsHtml() : overviewHtml();
     root.innerHTML = header() + body;
   }
@@ -687,15 +781,17 @@
 
   // ---------- forms (one modal for every editor) ----------
   let modal = null;
-  function openModal(title, html, onSave, extra){
+  function openModal(title, html, onSave, extra, opt){
+    opt = opt || {};
     if(!modal){ modal = document.createElement('div'); modal.className = 'mk-modal'; document.body.appendChild(modal); }
     modal.innerHTML = '<div class="mk-box"><div class="mk-box-h"><b>' + esc(title) + '</b><button class="mk-x" data-mkm="close">✕</button></div><div class="mk-box-b">' + html + '</div>' +
-      '<div class="mk-box-f">' + (extra || '') + '<span style="flex:1"></span><button class="mk-btn" data-mkm="close">Cancel</button><button class="mk-btn primary" data-mkm="save">Save</button></div></div>';
+      '<div class="mk-box-f">' + (extra || '') + '<span style="flex:1"></span><button class="mk-btn" data-mkm="close">Cancel</button><button class="mk-btn primary" data-mkm="save">' + esc(opt.save || 'Save') + '</button></div></div>';
     modal.classList.add('on');
     modal.onclick = async function(e){
       const b = e.target.closest('[data-mkm]'); if(!b && e.target !== modal) return;
       const a = b ? b.getAttribute('data-mkm') : 'close';
       if(a === 'close'){ modal.classList.remove('on'); return; }
+      if(a === 'more' && opt.more){ modal.querySelector('.mk-box-b').innerHTML = opt.more(); return; }
       if(a === 'save'){ const ok = await onSave(field); if(ok !== false){ modal.classList.remove('on'); render(); } return; }
       if(a === 'delete' && b.dataset.id){ showConfirmModal('Delete this for everyone?', async function(){ await remove(b.dataset.id); modal.classList.remove('on'); render(); }, 'Delete'); }
     };
@@ -820,6 +916,8 @@
     else if(a === 'week'){ const d = +b.getAttribute('data-d'); V.weekOff = d ? V.weekOff + d : 1; render(); }
     else if(a === 'day'){ editPiece({ stage: b.getAttribute('data-stage') || 'idea', format: 'Reel', voice: 'Brand', phase: 'awareness', postAt: b.getAttribute('data-d') + 'T20:00' }); }
     else if(a === 'play'){ e.stopPropagation(); playVideo(byId(id)); }
+    else if(a === 'swap'){ e.stopPropagation(); const p = byId(id); if(p && canReplace(p)) swapIdea(p); }
+    else if(a === 'plan-add'){ b.disabled = true; await addPlan(); }
     else if(a === 'mark-posted') markPosted(byId(id));
     else if(a === 'res-add') addResults(byId(id));
     else if(a === 'copy-cap'){ const p = byId(id), t = p && p.caption || ''; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function(){ showToast('Caption copied'); }).catch(function(){ prompt('Copy:', t); }); }
@@ -1024,6 +1122,13 @@
     '.mk-box-b input[type=color]{padding:3px}',
     '.mk-box-b .mk-check{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--text)}',
     '.mk-box-b p{font-size:12px;color:var(--dim)}',
+    '.mk-box-b label.mk-pick{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer;color:var(--text)} .mk-box-b label.mk-pick:has(:checked){border-color:var(--cyan)}',
+    '.mk-box-b .mk-pick input[type=radio]{width:18px;height:18px;min-height:0;margin:2px 0 0;flex:none} .mk-pick span{display:flex;flex-direction:column;gap:3px;font-size:14px} .mk-pick i{font-style:normal;font-size:13px} .mk-pick small{font-size:12px;color:var(--dim)}',
+    '#tabMarketing .mk-wc .mk-swap{align-self:flex-start}',
+    '#tabMarketing .mk-q-h{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;font-size:17px;color:var(--text)}',
+    '#tabMarketing .mk-q-types{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin:14px 0 8px} #tabMarketing .mk-q-types div{display:flex;flex-direction:column;gap:2px;font-size:13.5px;color:var(--text)}',
+    '#tabMarketing .mk-q-w{margin:0 0 20px} #tabMarketing .mk-q-wh{display:flex;gap:4px 12px;align-items:baseline;flex-wrap:wrap;margin:0 0 8px;font-size:15px;color:var(--text)} #tabMarketing .mk-q-w.now .mk-q-wh b{color:var(--cyan)}',
+    '#tabMarketing .mk-q-row{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px} #tabMarketing .mk-q-row .mk-wt{flex:1} #tabMarketing .mk-q-row div.mk-wt{cursor:default}',
     '.mk-box-f{display:flex;gap:8px;align-items:center;padding:12px 18px;border-top:1px solid var(--line)}',
     '@media (max-width:760px){' +
       '#tabMarketing .mk-cal{grid-template-columns:repeat(7,minmax(0,1fr))}#tabMarketing .mk-cal-h:nth-child(8),#tabMarketing .mk-wk{display:none}' +
