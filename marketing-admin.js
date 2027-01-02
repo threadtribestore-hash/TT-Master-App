@@ -434,7 +434,8 @@
   function weekOf(i){ return addDays(PLAN.start, 7 * i); }
   // A planned post is ready to film. The first week is filmed on its own Monday and edited on the Tuesday.
   function placed(d, type, day, shootBy, editBy){
-    return Object.assign({}, d, { stage: 'shoot', plan: PLAN.id, slot: type, postAt: day + 'T' + PLAN.time, shootBy: shootBy, editBy: editBy, replacedOn: '', ready: Object.assign(ready(d), { caption: !!String(d.caption || '').trim(), approved: false }) });
+    const cap = PLAN.withKeywords(d.caption, d.title, type);
+    return Object.assign({}, d, { caption: cap, stage: 'shoot', plan: PLAN.id, slot: type, postAt: day + 'T' + PLAN.time, shootBy: shootBy, editBy: editBy, replacedOn: '', ready: Object.assign(ready(d), { caption: !!String(d.caption || '').trim(), approved: false }) });
   }
   function planPosts(){
     const out = [];

@@ -108,3 +108,61 @@
     ]
   };
 })();
+
+// 60 search keywords for a Daily reel, added under the hashtags. The reel's own subject comes first,
+// then its type (range, stall, making, order), then the general words for the product.
+(function(){
+  const L = function(s){ return s.split(',').map(function(x){ return x.trim(); }); };
+  const SUBJECT = [
+    [/smiley|mood/i, 'smiley clicker, smiley keychain, emoji keychain, mood keychain, happy face keychain, funny keychain, cute smiley gift'],
+    [/food|menu|burger/i, 'food clicker, food keychain, burger keychain, mini food keychain, coffee cup keychain, gifts for foodies, foodie gift, funny food gift'],
+    [/fruit/i, 'fruit clicker, fruit keychain, cherry keychain, strawberry keychain, summer keychain, cute fruit gift'],
+    [/heart|valentine|two initials/i, 'heart clicker, heart keychain, valentines day gift, valentine gift india, couple keychain, gift for girlfriend, gift for boyfriend, galentine gift, couple gifts, matching keychains'],
+    [/cats?\b/i, 'cat clicker, cat keychain, cat lover gift, gifts for cat lovers, cute cat keychain, cat mom gift'],
+    [/dogs?\b/i, 'dog clicker, dog keychain, dog lover gift, gifts for dog lovers, cute dog keychain, dog mom gift'],
+    [/animal/i, 'animal clicker, animal keychain, cute animal keychain, animal lover gift, animal print keychain, kawaii animals'],
+    [/horse/i, 'horse keychain, horse clicker, horse lover gift, horse riding gift, gift for horse riders, equestrian gift'],
+    [/zodiac/i, 'zodiac clicker, zodiac keychain, star sign gift, zodiac gift, astrology gift, birthday gift by zodiac sign'],
+    [/girls set|handbag|bag\b(?=.*clicker)/i, 'bag charm, handbag charm, cute bag charm, gifts for girls, girly keychain, bag accessories'],
+    [/blue set|rocket|dinosaur/i, 'rocket keychain, robot keychain, dinosaur keychain, gifts for boys, space keychain, kids keychain'],
+    [/sensory|textured/i, 'sensory fidget, sensory toy, textured fidget toy, tactile toy, sensory keychain, calming fidget'],
+    [/friend/i, 'best friend gift, best friend keychain, friendship gift, friend group gift, gifts for bestie, tag your best friend'],
+    [/name|letter|initial|spell|nickname|\bR\b/i, 'name clicker, custom name keychain, personalised keychain, initial keychain, letter keychain, alphabet keychain, name keychain india, personalised gifts india, custom keychain'],
+    [/college|fest\b/i, 'college fest stall, college fest ideas, fest merchandise, college fest business, team keychain, college event stall'],
+    [/holi/i, 'holi gifts, holi stall ideas, holi mela, holi return gifts, holi gift ideas, colourful keychain, holi 2027'],
+    [/exam|study|class\b|quiet/i, 'exam gift, good luck gift, study desk fidget, quiet fidget toy, silent clicker, gifts for students, return gifts for class'],
+    [/woman|women/i, 'womens day gift, women owned business, women in business india, woman founder, support small business, womens day 2027'],
+    [/summer|fair\b/i, 'summer fair stall, summer stall ideas, kids fair stall, summer fair business, exhibition stall ideas'],
+    [/kids?\b|birthday|return gift/i, 'return gifts for kids, birthday return gifts, kids party favours, birthday party gifts, unique return gifts, return gift ideas india'],
+    [/organis|tidy/i, 'stall organiser, booth organiser, keychain organiser, stall display box, stall table setup, keychain display, small parts organiser'],
+    [/blue or red|sound|click(y|s)\b|inside a clicker/i, 'clicky sound, satisfying sounds, asmr india, fidget asmr, clicky fidget toy, blue switch sound, mechanical switch keychain'],
+    [/catalog|order in|what 100|100-clicker|batch/i, 'clicker catalog, wholesale catalog india, bulk order keychains, minimum order 100, how to order wholesale, keychain supplier']
+  ].map(function(r){ return [r[0], L(r[1])]; });
+  const TYPE = {
+    range: L('keycap clicker, keycap keychain, cute keychains, cute fidget toys, kawaii keychain, keychain collection, collectible keychains, gifts under budget, bag charms india, cute finds india'),
+    stall: L('stall business ideas, pop up stall, stall setup ideas, flea market stall, exhibition stall, stall products india, products to sell at stalls, stall owner, small stall business, first stall tips, stall display ideas, wholesale for stalls'),
+    making: L('3d printing process, how its made, behind the scenes small business, 3d printing india, satisfying video, 3d printer farm, 3d printing business, made by hand, small business india, packing orders'),
+    order: L('bulk order gifts, customised gifts, custom keychains in bulk, return gifts, team gifts, event giveaways, personalised gifts, gift ideas india, party favours, corporate gifts')
+  };
+  const CLICKER = L('fidget clicker, clicker keychain, fidget keychain, fidget toy, fidget toys india, custom fidget toy, keycap fidget, clicky keychain, stress relief toy, anxiety fidget, desk toy, satisfying click, 3d printed keychain, 3d printed clicker, 3d printed toys, 3d printed gifts, 3d printed gifts india, made in india, made to order gifts, wholesale keychains, bulk keychains, wholesale fidget toys, wholesale clickers india, keychain wholesale india, keychain supplier india, keychains for resellers, reseller products india, bag charm, school bag keychain, unique keychains, aesthetic keychain, trending keychains, gifts for friends, gifts for students, gifts for teens, small gifts, affordable gifts india, birthday gift ideas, return gift ideas, gift shop products, stationery shop products, impulse buy products, stall products, pop up shop products, handmade business india, noida small business, threadtribe, thread tribe clickers, clicker toy, pocket fidget, fidget for adults, cute accessories, keyring, custom keyring');
+  const PHOTO = L('photo keychain, mini photo album, photo album keychain, photobook keychain, tiny photo book, custom photo keychain, personalised photo gift, photo gifts india, memory keychain, family keychain, family photo gift, keepsake gift, folding photo album, pocket photo album, mini album, photo gift for mom, photo gift for dad, gift for parents, gift for sister, gift for brother, long distance gift, gift for best friend, couple photo gift, anniversary gift, birthday gift, sentimental gift, memory gift, travel memories, family memories, polaroid alternative, bag charm, custom keychain, personalised keychain, keychain india, 3d printed keychain, 3d printed gifts, 3d printed gifts india, 3d printed photo album, made in india, made to order gifts, small business india, unique gift ideas, gift ideas india, affordable gifts india, cute keychains, aesthetic keychain, trending gifts, gifts for family, gifts for friends, farewell gift, housewarming gift, new home gift, matching keychains, matching family gifts, gift for grandparents, return gifts, keyring, threadtribe, photo keyring, mini scrapbook, memory book, photo strip keychain');
+  const FRAME = L('photo frame, wavy photo frame, pastel photo frame, aesthetic photo frame, desk photo frame, cute photo frame, 3d printed photo frame, photo frame india, wavy frame, scalloped frame, pink photo frame, blue photo frame, green photo frame, lilac photo frame, pastel decor, pastel desk, desk decor, desk setup, aesthetic desk, room decor, room decor india, aesthetic room decor, dorm decor, hostel room decor, bedroom decor, table decor, shelf decor, cute home decor, home decor india, danish pastel, danish pastel decor, photo gift, photo gifts india, personalised photo gift, family photo frame, couple photo frame, best friend photo frame, birthday gift, birthday gift ideas, housewarming gift, new home gift, gift for best friend, gift for sister, gift for mom, unique gifts, gift ideas india, affordable gifts india, return gifts, 3d printed gifts, 3d printed decor, 3d printing india, made in india, made to order gifts, small business india, wholesale photo frames, bulk photo frames, gift shop products, stall products, cute finds india, threadtribe, colourful photo frame, modern photo frame');
+  function list(title, type){
+    const t = String(title || ''), out = [];
+    const add = function(a){ a.forEach(function(k){ if(out.indexOf(k) === -1) out.push(k); }); };
+    if(/photo frame/i.test(t)) add(FRAME);
+    else if(/album|photos|keychain \(it opens/i.test(t)) add(PHOTO);
+    else { SUBJECT.forEach(function(r){ if(r[0].test(t) && out.length < 30) add(r[1]); }); add(TYPE[type] || TYPE.range); add(CLICKER); }
+    return out.slice(0, 60);
+  }
+  // Captions end with the keywords as one comma-separated paragraph. Adds them, or tops up a short list; never repeats them.
+  window.TT_REEL_PLAN.withKeywords = function(caption, title, type){
+    const c = String(caption || '').trim(); if(!c) return '';
+    const parts = c.split(/\n\s*\n/), last = parts[parts.length - 1], has = last.split(',').length > 12 ? L(last) : [];
+    if(has.length >= 55) return c;
+    const body = has.length ? parts.slice(0, -1).join('\n\n') : c, all = has.slice();
+    list(title, type).forEach(function(k){ if(all.length < 60 && all.indexOf(k) === -1) all.push(k); });
+    const full = body + '\n\n' + all.join(', ');
+    return full.length <= 2200 ? full : c;   // Instagram's caption limit
+  };
+})();
